@@ -544,7 +544,13 @@
   let wallpaperThrottled = false;
   let lastAppliedBass = -1;
   let lastAppliedPulse = -1;
-  let lastThrottleFrame = 0;
+  let lastEqPaintMs = 0;
+  let lastAudioVarMs = 0;
+  let lastWordPaintMs = 0;
+  let lastDockProgRatio = -1;
+  let lastWpProgRatio = -1;
+  let rafId = 0;
+  let rafTimerId = 0;
 
   const particles = Array.from({ length: 20 }, () => ({
     x: Math.random(),
@@ -590,8 +596,8 @@
     elFluidCanvas.width = cw;
     elFluidCanvas.height = ch;
 
-    pw = Math.max(240, Math.floor(window.innerWidth * 0.50));
-    ph = Math.max(150, Math.floor(window.innerHeight * 0.50));
+    pw = Math.max(200, Math.floor(window.innerWidth * 0.34));
+    ph = Math.max(120, Math.floor(window.innerHeight * 0.34));
     elParticleCanvas.width = pw;
     elParticleCanvas.height = ph;
 
@@ -793,10 +799,11 @@
       elWpVibeTag.textContent = tier === 'rock' ? 'HEAVY' : tier === 'groove' ? 'GROOVE' : 'CHILL';
     }
 
-    // Drive ONLY the 3 leaf audio-reactive nodes, delta-gated (>0.008) & paused while popovers are open
-    // so Chromium keeps backdrop-filter GPU layers cached at locked 60-120fps!
+    // Drive ONLY the leaf audio-reactive nodes at ~18Hz (55ms) & delta-gated (>0.014)
+    // so 144Hz/180Hz displays NEVER thrash backdrop-filter blur caches!
     const modalOpen = !!activePopover || isCoverFlowOpen;
-    if (!modalOpen && (Math.abs(audioSmooth.bass - lastAppliedBass) > 0.008 || Math.abs(audioSmooth.energy - lastAppliedPulse) > 0.008)) {
+    if (!modalOpen && (now - lastAudioVarMs >= 55) && (Math.abs(audioSmooth.bass - lastAppliedBass) > 0.014 || Math.abs(audioSmooth.energy - lastAppliedPulse) > 0.014)) {
+      lastAudioVarMs = now;
       lastAppliedBass = audioSmooth.bass;
       lastAppliedPulse = audioSmooth.energy;
       const bassStr = audioSmooth.bass.toFixed(3);
@@ -812,9 +819,6 @@
       const activeBg = activeBgSlot === 0 ? elBgA : elBgB;
       if (activeBg && activeBg.classList.contains('is-visible') && !(elVideo && elVideo.classList.contains('is-playing'))) {
         activeBg.style.setProperty('--audio-bass', bassStr);
-      }
-      if (elFallbackCoverWrap && !elFallback.hidden && !elFallbackCoverWrap.hidden) {
-        elFallbackCoverWrap.style.setProperty('--audio-bass', bassStr);
       }
     }
 
@@ -938,16 +942,49 @@
       }
       elClockMotionShell.style.transform =
         `translate3d(${clockShake.x.toFixed(2)}px, ${clockShake.y.toFixed(2)}px, 0) rotate(${clockShake.rot.toFixed(2)}deg) scale(${clockShake.scale.toFixed(4)})`;
+      if (elClockDate) {
+        const dy = (Math.sin(t * 0.85 + 0.6) * 2.2 - 2.0).toFixed(2);
+        elClockDate.style.transform = `translate3d(0, ${dy}px, 0)`;
+      }
+    }
+    if (elFallbackCoverWrap && !elFallback.hidden && !elFallbackCoverWrap.hidden) {
+      const ft = now * 0.001;
+      const fy = (Math.sin(ft * 0.95) * 4.0 - 4.0).toFixed(2);
+      const fr = (Math.sin(ft * 0.72) * 0.9).toFixed(2);
+      const fs = (1 + audioSmooth.bass * 0.06).toFixed(4);
+      elFallbackCoverWrap.style.transform = `translate3d(0, ${fy}px, 0) rotate(${fr}deg) scale(${fs})`;
     }
 
-    // Update live dancing wave bars inside Top-Left Brand Orb!
-    if (brandEqBars.length) {
-      const bt = now * 0.006;
-      const idxs = [1, 3, 6, 9, 12];
-      for (let i = 0; i < brandEqBars.length; i++) {
-        const idle = state.isPlaying ? (0.24 + Math.abs(Math.sin(bt + i * 0.9)) * 0.35) : 0.16;
-        const v = state.isPlaying ? Math.max(idle * 0.6, audioSmooth.bands[idxs[i]] || 0) : (0.18 + (i === 2 ? 0.32 : i === 1 || i === 3 ? 0.18 : 0));
-        brandEqBars[i].style.height = Math.round(3 + v * 10) + 'px';
+    // Pure GPU transform: scaleY() equalizers at ~20Hz (ZERO 60fps layout reflows inside backdrop-filter glass bars!)
+    if (now - lastEqPaintMs >= 48) {
+      lastEqPaintMs = now;
+      if (brandEqBars.length) {
+        const bt = now * 0.006;
+        const idxs = [1, 3, 6, 9, 12];
+        for (let i = 0; i < brandEqBars.length; i++) {
+          const idle = state.isPlaying ? (0.24 + Math.abs(Math.sin(bt + i * 0.9)) * 0.35) : 0.16;
+          const v = state.isPlaying ? Math.max(idle * 0.6, audioSmooth.bands[idxs[i]] || 0) : (0.18 + (i === 2 ? 0.32 : i === 1 || i === 3 ? 0.18 : 0));
+          brandEqBars[i].style.transform = `scaleY(${(0.22 + v * 0.78).toFixed(3)})`;
+        }
+      }
+      if (dockEqBars.length) {
+        const idxs = [1, 4, 8, 12];
+        for (let i = 0; i < dockEqBars.length; i++) {
+          const v = state.isPlaying ? Math.max(0.14, audioSmooth.bands[idxs[i]] || 0.14) : 0.14;
+          dockEqBars[i].style.transform = `scaleY(${(0.18 + v * 0.82).toFixed(3)})`;
+        }
+      }
+      if (wpVisBars.length && IS_WALLPAPER) {
+        for (let i = 0; i < wpVisBars.length; i++) {
+          const v = state.isPlaying ? Math.max(0.16, audioSmooth.bands[Math.floor(i * 1.5)] || 0.16) : 0.14;
+          wpVisBars[i].style.transform = `scaleY(${(0.16 + v * 0.84).toFixed(3)})`;
+        }
+      }
+      if (waveBars.length && !elFallback.hidden) {
+        for (let i = 0; i < 16; i++) {
+          const v = state.isPlaying ? Math.max(0.14, audioSmooth.bands[i]) : 0.12;
+          waveBars[i].style.transform = `scaleY(${(0.16 + v * 0.84).toFixed(3)})`;
+        }
       }
     }
 
@@ -960,27 +997,6 @@
     } else if (usesVideoColor && !IS_WALLPAPER && !videoSampleBlocked && !modalOpen && now >= wheelBusyUntil && now - lastVideoSampleMs > 14000 && elVideo && elVideo.classList.contains('is-playing') && !elVideo.paused) {
       lastVideoSampleMs = now;
       if (sampleVideoFramePalette()) updatePaletteTargets(false);
-    }
-
-    // Update Dock 4-bar micro equalizer & Wallpaper 10-bar visualizer & Fallback 16-bar wave
-    if (dockEqBars.length) {
-      const idxs = [1, 4, 8, 12];
-      for (let i = 0; i < dockEqBars.length; i++) {
-        const v = state.isPlaying ? Math.max(0.14, audioSmooth.bands[idxs[i]] || 0.14) : 0.14;
-        dockEqBars[i].style.height = Math.round(3 + v * 15) + 'px';
-      }
-    }
-    if (wpVisBars.length && IS_WALLPAPER) {
-      for (let i = 0; i < wpVisBars.length; i++) {
-        const v = state.isPlaying ? Math.max(0.16, audioSmooth.bands[Math.floor(i * 1.5)] || 0.16) : 0.14;
-        wpVisBars[i].style.height = Math.round(5 + v * 26) + 'px';
-      }
-    }
-    if (waveBars.length && !elFallback.hidden) {
-      for (let i = 0; i < 16; i++) {
-        const v = state.isPlaying ? Math.max(0.14, audioSmooth.bands[i]) : 0.12;
-        waveBars[i].style.height = Math.round(6 + v * 30) + 'px';
-      }
     }
   }
 
@@ -1309,7 +1325,7 @@
         }
       } else if (nowPosMs >= m.startMs) {
         const p = Math.max(0, Math.min(1, (nowPosMs - m.startMs) / Math.max(40, m.endMs - m.startMs)));
-        const wp = (Math.round(p * 200) / 2) + '%';
+        const wp = Math.min(100, Math.round(p * 34) * 3) + '%';
         if (wp !== m.lastWp) {
           m.lastWp = wp;
           m.el.style.setProperty('--wp', wp);
@@ -1347,13 +1363,12 @@
     elLyricShell.hidden = false;
     elLyricNext.hidden = false;
 
-    // Trigger ghost upward exit for previous active text (preserving exact word spaces!)
+    // Batch ALL animation class removals & DOM content writes first -> ONE single layout flush instead of 4!
     const oldText = (lastRenderedLyricText || '').trim();
-    if (oldText && oldText !== '♪  ♪  ♪') {
+    const hasGhost = !!(oldText && oldText !== '♪  ♪  ♪');
+    if (hasGhost) {
       elLyricGhost.textContent = oldText;
       elLyricGhost.classList.remove('is-leaving');
-      void elLyricGhost.offsetWidth;
-      elLyricGhost.classList.add('is-leaving');
     }
 
     const prevLine = idx > 0 ? lines[idx - 1] : null;
@@ -1364,8 +1379,6 @@
     elLyricPrev.textContent = prevLine ? (prevLine.text || '♪') : '';
     elLyricPrev.dataset.seek = prevLine ? prevLine.timeMs : '';
     elLyricPrev.classList.remove('is-shifting');
-    void elLyricPrev.offsetWidth;
-    if (prevLine) elLyricPrev.classList.add('is-shifting');
 
     const startMs = currLine.timeMs || 0;
     const hasExplicitEnd = currLine.endMs > startMs;
@@ -1373,7 +1386,7 @@
       ? currLine.endMs
       : (nextLine ? nextLine.timeMs : Math.max(startMs + 3600, state.durationMs || startMs + 3600));
 
-    elLyricCurrent.classList.remove('is-interlude');
+    elLyricCurrent.classList.remove('is-interlude', 'enter-chill', 'enter-groove', 'enter-rock');
 
     // APPLE MUSIC SING 1:1 ENGINE:
     // 0. Instrumental intro before first lyric line (idx < 0) -> calm glowing track title, NEVER fake word-sweep!
@@ -1393,39 +1406,42 @@
       buildVocalWordSpans(currLine.text, startMs, endMs, hasExplicitEnd);
     }
 
-    // Crisp GPU-only entrance animation so syllable #1 is 100% opaque right on vocal onset!
+    elLyricNext.textContent = nextLine ? (nextLine.text || '') : '';
+    elLyricNext.dataset.seek = nextLine ? nextLine.timeMs : '';
+    elLyricNext.classList.remove('is-shifting');
+
+    // Single batched layout flush for all lyric transition keyframes
+    void elLyricShell.offsetWidth;
+
     const tier = getEffectiveVibeTier();
-    elLyricCurrent.classList.remove('enter-chill', 'enter-groove', 'enter-rock');
-    void elLyricCurrent.offsetWidth;
+    if (hasGhost) elLyricGhost.classList.add('is-leaving');
+    if (prevLine) elLyricPrev.classList.add('is-shifting');
     elLyricCurrent.classList.add('enter-' + tier);
+    if (nextLine) elLyricNext.classList.add('is-shifting');
 
     if (activeLyricRenderMode === 'true-word' || activeLyricRenderMode === 'vocal-word') {
       updateKaraokeWords(posMs);
     }
-
-    elLyricNext.textContent = nextLine ? (nextLine.text || '') : '';
-    elLyricNext.dataset.seek = nextLine ? nextLine.timeMs : '';
-    elLyricNext.classList.remove('is-shifting');
-    void elLyricNext.offsetWidth;
-    if (nextLine) elLyricNext.classList.add('is-shifting');
   }
 
   function tickPlaybackAndLyrics() {
     const pos = getEstimatedPosMs();
     const dur = state.durationMs || 0;
-    const pct = dur > 0 ? Math.min(100, (pos / dur) * 100) : 0;
+    const ratio = dur > 0 ? Math.max(0, Math.min(1, pos / dur)) : 0;
 
     if (!IS_WALLPAPER) {
       const timeStr = `${formatTime(pos)} / ${formatTime(dur)}`;
       if (timeStr !== lastDockTimeStr) {
         lastDockTimeStr = timeStr;
         elDockTime.textContent = timeStr;
-        elDockProgressFill.style.width = pct.toFixed(2) + '%';
-      } else if (state.isPlaying) {
-        elDockProgressFill.style.width = pct.toFixed(2) + '%';
       }
-    } else if (elWpProgressFill && state.isPlaying) {
-      elWpProgressFill.style.width = pct.toFixed(2) + '%';
+      if (Math.abs(ratio - lastDockProgRatio) >= 0.0008) {
+        lastDockProgRatio = ratio;
+        elDockProgressFill.style.transform = `scaleX(${ratio.toFixed(4)})`;
+      }
+    } else if (elWpProgressFill && Math.abs(ratio - lastWpProgRatio) >= 0.0008) {
+      lastWpProgRatio = ratio;
+      elWpProgressFill.style.transform = `scaleX(${ratio.toFixed(4)})`;
     }
 
     if (effectiveLyricLines.length > 0 && settings.showLyrics) {
@@ -1455,9 +1471,14 @@
 
       if (idx !== lastLyricIdx) {
         lastLyricIdx = idx;
+        lastWordPaintMs = performance.now();
         renderSyncedLyricAt(idx, effectivePos);
       } else if (activeLyricRenderMode === 'true-word' || activeLyricRenderMode === 'vocal-word') {
-        updateKaraokeWords(effectivePos);
+        const nowWord = performance.now();
+        if (nowWord - lastWordPaintMs >= 36) {
+          lastWordPaintMs = nowWord;
+          updateKaraokeWords(effectivePos);
+        }
       }
 
       // Softly dim finished line during long instrumental interludes (>2.4s past endMs with >3s until next verse)
@@ -1747,41 +1768,65 @@
   window.addEventListener('pointerup', finishWheelDrag, { passive: true });
   window.addEventListener('pointercancel', finishWheelDrag, { passive: true });
 
-  // Main silky animation loop (auto-throttles hidden/covered wallpaper & freezes heavy backdrop while popovers open!)
-  function frame(now) {
-    if (!document.hidden) {
-      // When Stage window is open in front of Live Desktop Wallpaper, throttle background Wallpaper to ~4Hz -> ZERO dual-GPU lag!
-      if (IS_WALLPAPER && wallpaperThrottled) {
-        if (now - lastThrottleFrame >= 250) {
-          lastThrottleFrame = now;
-          tickPlaybackAndLyrics();
+  // Main silky animation loop: true 0Hz sleep when hidden or Wallpaper-throttled,
+  // VSync-aligned paced scheduling (eliminates 180Hz/240Hz empty BeginMainFrame IPC wakes!),
+  // and 0 canvas uploads while 1080p video plays!
+  function scheduleNextFrame(delayMs) {
+    if (rafId || rafTimerId || document.hidden || (IS_WALLPAPER && wallpaperThrottled)) return;
+    if (delayMs > 0) {
+      rafTimerId = setTimeout(() => {
+        rafTimerId = 0;
+        if (!document.hidden && !(IS_WALLPAPER && wallpaperThrottled)) {
+          rafId = requestAnimationFrame(frame);
         }
-        requestAnimationFrame(frame);
-        return;
-      }
+      }, delayMs);
+    } else {
+      rafId = requestAnimationFrame(frame);
+    }
+  }
 
-      const modalOpen = !!activePopover || isCoverFlowOpen;
-      if (!modalOpen) {
-        updateVibePhysics(now);
+  function ensureRafRunning() {
+    if (!rafId && !rafTimerId && !document.hidden && !(IS_WALLPAPER && wallpaperThrottled)) {
+      rafId = requestAnimationFrame(frame);
+    }
+  }
+
+  function frame(now) {
+    rafId = 0;
+    if (document.hidden || (IS_WALLPAPER && wallpaperThrottled)) return;
+
+    const modalOpen = !!activePopover || isCoverFlowOpen;
+    const videoPlaying = !!(elVideo && elVideo.classList.contains('is-playing'));
+    if (!modalOpen) {
+      updateVibePhysics(now);
+      // Zero CPU->GPU canvas uploads fighting hardware 1080p video playback!
+      if (!videoPlaying) {
         const wheelSpinning = now < wheelBusyUntil;
-        const videoPlaying = !!(elVideo && elVideo.classList.contains('is-playing'));
-        const canvasMinInterval = wheelSpinning ? 140 : (videoPlaying ? 75 : (state.isPlaying ? 45 : 220));
+        const canvasMinInterval = wheelSpinning ? 140 : (state.isPlaying ? 75 : 280);
         if (now - lastCanvasPaint >= canvasMinInterval) {
           lastCanvasPaint = now;
           drawFluidAndParticles(now);
         }
       }
-      tickPlaybackAndLyrics();
     }
-    requestAnimationFrame(frame);
+    tickPlaybackAndLyrics();
+
+    // True VSync-aligned pacing: ~42fps playing, ~30fps over 1080p video (gives video decoder 100% GPU priority!), ~12fps paused
+    const idlePaused = !state.isPlaying && audioSmooth.energy < 0.01 && audioSmooth.bass < 0.01;
+    const nextDelay = idlePaused ? 78 : (videoPlaying ? 28 : 18);
+    scheduleNextFrame(nextDelay);
   }
-  requestAnimationFrame(frame);
+  ensureRafRunning();
 
   // =========================================================
-  // 5. BACKDROP MEDIA ENGINE (Zero-Stutter HTTP 206 SSD Cache + Freeze Watchdog)
+  // 5. BACKDROP MEDIA ENGINE (Off-UI-Thread Loopback HTTP/1.1 206 + Freeze Watchdog)
   // =========================================================
   function isLocalAuraMediaUrl(url) {
-    return typeof url === 'string' && (url.includes('media.auraplay.local') || url.includes('cache.auraplay.local'));
+    return typeof url === 'string' && (
+      url.startsWith('http://127.0.0.1:') ||
+      url.includes('media.auraplay.local') ||
+      url.includes('cache.auraplay.local')
+    );
   }
 
   function setVideoPlayingState(active) {
@@ -1962,10 +2007,13 @@
   }, 1000);
 
   document.addEventListener('visibilitychange', () => {
-    if (!currentVideoSrc && !desiredVideoSrc) return;
     if (document.hidden) {
-      if (!elVideo.paused) elVideo.pause();
-    } else if (!(IS_WALLPAPER && wallpaperThrottled)) {
+      if (elVideo && !elVideo.paused) elVideo.pause();
+      return;
+    }
+    ensureRafRunning();
+    if (!currentVideoSrc && !desiredVideoSrc) return;
+    if (!(IS_WALLPAPER && wallpaperThrottled)) {
       videoLastProgressAt = performance.now();
       videoStallRetries = 0;
       if (desiredVideoSrc && desiredVideoSrc !== currentVideoSrc) activateVideoSource(desiredVideoSrc);
@@ -3231,7 +3279,8 @@
       state.positionMs = posMs;
       state.updatedAtMs = Date.now();
       syncPlaybackClock(posMs, state.updatedAtMs, state.isPlaying, true);
-      elDockProgressFill.style.width = (ratio * 100).toFixed(2) + '%';
+      lastDockProgRatio = ratio;
+      elDockProgressFill.style.transform = `scaleX(${ratio.toFixed(4)})`;
       post({ type: 'seek', positionMs: posMs });
     };
     elDockProgress?.addEventListener('pointerdown', (e) => {
@@ -3706,9 +3755,15 @@
     host.addEventListener('message', (ev) => {
       const msg = ev.data;
       if (!msg || typeof msg !== 'object') return;
-      if (msg.type === 'tick') applyTick(msg.data);
-      else if (msg.type === 'state') applyState(msg.data);
-      else if (msg.type === 'settings') applySettings(msg.data, msg);
+      if (msg.type === 'tick') {
+        applyTick(msg.data);
+        if (IS_WALLPAPER && wallpaperThrottled) tickPlaybackAndLyrics();
+        else ensureRafRunning();
+      } else if (msg.type === 'state') {
+        applyState(msg.data);
+        if (IS_WALLPAPER && wallpaperThrottled) tickPlaybackAndLyrics();
+        else ensureRafRunning();
+      } else if (msg.type === 'settings') applySettings(msg.data, msg);
       else if (msg.type === 'audio') {
         audioTarget.bass = msg.bass || 0;
         audioTarget.mid = msg.mid || 0;
@@ -3761,13 +3816,17 @@
           state.musicVideoUrl = msg.url;
           syncBackdropMedia();
         }
+      } else if (msg.type === 'suspendBackdrop') {
+        if (elVideo && !elVideo.paused) elVideo.pause();
       } else if (msg.type === 'perfMode' && IS_WALLPAPER) {
         const nextThrottled = !!msg.throttled;
         if (nextThrottled !== wallpaperThrottled) {
           wallpaperThrottled = nextThrottled;
+          document.body.classList.toggle('is-throttled', wallpaperThrottled);
           if (wallpaperThrottled) {
             if (elVideo && !elVideo.paused) elVideo.pause();
           } else {
+            ensureRafRunning();
             videoLastProgressAt = performance.now();
             videoStallRetries = 0;
             if (desiredVideoSrc && desiredVideoSrc !== currentVideoSrc) {

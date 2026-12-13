@@ -709,6 +709,19 @@ namespace AuraPlay
             return legacyWorkerW != IntPtr.Zero ? "Legacy_WorkerW" : "Progman_Fallback";
         }
 
+        [DllImport("kernel32.dll")]
+        private static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
+
+        public static void TrimProcessWorkingSet()
+        {
+            try
+            {
+                using (var proc = Process.GetCurrentProcess())
+                    SetProcessWorkingSetSize(proc.Handle, new IntPtr(-1), new IntPtr(-1));
+            }
+            catch { }
+        }
+
         public static void RefreshDesktopWallpaper()
         {
             try

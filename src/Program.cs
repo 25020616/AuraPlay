@@ -402,22 +402,44 @@ namespace AuraPlay
             string tmpMv = Path.Combine(AppPaths.CacheDir, "mv_selftest_video.mp4");
             try
             {
+                LocalMediaServer.Start(() => "");
                 byte[] fakeMp4 = new byte[128 * 1024];
                 for (int i = 0; i < fakeMp4.Length; i++) fakeMp4[i] = (byte)(i & 0xFF);
                 File.WriteAllBytes(tmpMv, fakeMp4);
                 string cachedUrl = MetadataService.GetCachedMusicVideoUrlIfReady("selftest_video");
-                string resolvedPath = WebViewHostHelper.ResolveMediaFilePath(cachedUrl, () => "");
-                byte[] slice = new byte[16];
-                int readN;
-                using (var rfs = new RangeFileStream(resolvedPath, 1024, 16))
-                    readN = rfs.Read(slice, 0, 16);
-                bool mvCacheOk = cachedUrl == "https://media.auraplay.local/mv/selftest_video.mp4"
-                    && string.Equals(Path.GetFullPath(resolvedPath), Path.GetFullPath(tmpMv), StringComparison.OrdinalIgnoreCase)
-                    && readN == 16 && slice[0] == 0 && slice[15] == 15;
-                check("Local SSD MV Cache HTTP 206 Range Route & Stream", mvCacheOk, cachedUrl);
+                bool mvCacheOk = false;
+                string mvDetail = cachedUrl;
+                if (cachedUrl.StartsWith("http://127.0.0.1:", StringComparison.OrdinalIgnoreCase))
+                {
+                    var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(cachedUrl);
+                    req.Method = "GET";
+                    req.AddRange(1024, 1039);
+                    req.Timeout = 4000;
+                    using (var resp = (System.Net.HttpWebResponse)req.GetResponse())
+                    using (var rs = resp.GetResponseStream())
+                    {
+                        byte[] slice = new byte[16];
+                        int readN = 0;
+                        while (readN < 16)
+                        {
+                            int n = rs.Read(slice, readN, 16 - readN);
+                            if (n <= 0) break;
+                            readN += n;
+                        }
+                        string cr = resp.Headers["Content-Range"] ?? "";
+                        string pna = resp.Headers["Access-Control-Allow-Private-Network"] ?? "";
+                        mvCacheOk = resp.StatusCode == System.Net.HttpStatusCode.PartialContent
+                            && cr == "bytes 1024-1039/" + fakeMp4.Length
+                            && pna == "true"
+                            && readN == 16 && slice[0] == 0 && slice[15] == 15;
+                        mvDetail = string.Format("port={0} status={1} range='{2}' bytes={3}", LocalMediaServer.Port, (int)resp.StatusCode, cr, readN);
+                    }
+                }
+                check("Off-UI-Thread Loopback HTTP/1.1 206 Range Media Server", mvCacheOk, mvDetail);
             }
             finally
             {
+                LocalMediaServer.Stop();
                 try { if (File.Exists(tmpMv)) File.Delete(tmpMv); } catch { }
             }
 
@@ -545,6 +567,7 @@ namespace AuraPlay
                 _uiDir = Path.GetFullPath(Path.Combine(exeDir, "..", "ui"));
 
             _settings = AppSettings.Load();
+            LocalMediaServer.Start(() => _settings.customVideoPath);
             _booster = new AudioBooster(_spotify);
             _connect = new SpotifyConnectService(_settings);
             MetadataService.PurgeStaleCaches();
@@ -630,17 +653,21 @@ namespace AuraPlay
             {
                 _stageForm = new StageForm(
                     _uiDir,
-                    () => _settings.customVideoPath,
                     HandleWebMessage,
                     () => ShowMini(),
                     _appIcon);
                 _stageForm.Resize += (s, e) => SyncWallpaperPerfMode();
                 _stageForm.VisibleChanged += (s, e) => SyncWallpaperPerfMode();
             }
+            _stageForm.ResumeWebView();
             _stageForm.Show();
             _stageForm.WindowState = FormWindowState.Normal;
             _stageForm.Activate();
-            if (_miniForm != null && _miniForm.Visible) _miniForm.Hide();
+            if (_miniForm != null && !_miniForm.IsDisposed && _miniForm.Visible)
+            {
+                _miniForm.Hide();
+                _miniForm.SuspendWebViewAsync();
+            }
             SyncWallpaperPerfMode();
             BroadcastAllState();
         }
@@ -664,15 +691,20 @@ namespace AuraPlay
             {
                 _miniForm = new MiniPlayerForm(
                     _uiDir,
-                    () => _settings.customVideoPath,
                     HandleWebMessage,
                     SaveMiniPositionDebounced,
                     _settings);
             }
+            _miniForm.ResumeWebView();
             _miniForm.TopMost = _settings.miniAlwaysOnTop;
             _miniForm.Show();
             _miniForm.BringToFront();
-            if (_stageForm != null && _stageForm.Visible) _stageForm.Hide();
+            if (_stageForm != null && !_stageForm.IsDisposed && _stageForm.Visible)
+            {
+                _stageForm.Hide();
+                _stageForm.SuspendWebViewAsync();
+                NativeWin32.TrimProcessWorkingSet();
+            }
             SyncWallpaperPerfMode();
             BroadcastAllState();
         }
@@ -681,7 +713,28 @@ namespace AuraPlay
         {
             if (_wallpaperForm == null || _wallpaperForm.IsDisposed) return;
             bool stageVisible = _stageForm != null && !_stageForm.IsDisposed && _stageForm.Visible && _stageForm.WindowState != FormWindowState.Minimized;
-            _wallpaperForm.PostJson(JsonUtil.Serialize(new { type = "perfMode", throttled = stageVisible }));
+            bool stageFullscreen = stageVisible && _stageForm.IsFullscreen;
+            if (stageFullscreen)
+            {
+                // Fullscreen Stage covers 100% of desktop -> fully suspend Wallpaper WebView2 renderer!
+                _wallpaperForm.SuspendWebViewAsync();
+            }
+            else if (stageVisible)
+            {
+                // Windowed Stage partially reveals desktop borders -> keep artwork visible, pause 2nd video decoder & rAF!
+                bool wasSusp = _wallpaperForm.IsWebViewSuspended;
+                _wallpaperForm.ResumeWebView();
+                _wallpaperForm.PostJson("{\"type\":\"perfMode\",\"throttled\":true}");
+                if (wasSusp) BroadcastAllState();
+            }
+            else
+            {
+                // Stage hidden/minimized -> wake Live Desktop Wallpaper at full smoothness!
+                bool wasSusp = _wallpaperForm.IsWebViewSuspended;
+                _wallpaperForm.ResumeWebView();
+                _wallpaperForm.PostJson("{\"type\":\"perfMode\",\"throttled\":false}");
+                if (wasSusp) BroadcastAllState();
+            }
         }
 
         private void SetWallpaperEnabled(bool enabled)
@@ -715,7 +768,6 @@ namespace AuraPlay
             }
             _wallpaperForm = new DesktopWallpaperForm(
                 _uiDir,
-                () => _settings.customVideoPath,
                 attachMode =>
                 {
                     SyncWallpaperPerfMode();
@@ -973,6 +1025,11 @@ namespace AuraPlay
 
         private void BroadcastAudioFrame()
         {
+            bool stageVisible = _stageForm != null && !_stageForm.IsDisposed && _stageForm.Visible && _stageForm.WindowState != FormWindowState.Minimized && !_stageForm.IsWebViewSuspended;
+            bool miniVisible = _miniForm != null && !_miniForm.IsDisposed && _miniForm.Visible && !_miniForm.IsWebViewSuspended;
+            bool wpVisible = _wallpaperForm != null && !_wallpaperForm.IsDisposed && !stageVisible && !_wallpaperForm.IsWebViewSuspended;
+            if (!stageVisible && !miniVisible && !wpVisible) return;
+
             float bass, mid, treble, energy, flux;
             _audio.GetSnapshot(out bass, out mid, out treble, out energy, out flux, _audioBands);
 
@@ -998,10 +1055,9 @@ namespace AuraPlay
                 flux = Math.Round(flux, 3),
                 bands = _audioBandsRounded
             });
-            bool stageVisible = _stageForm != null && !_stageForm.IsDisposed && _stageForm.Visible && _stageForm.WindowState != FormWindowState.Minimized;
             if (stageVisible) _stageForm.PostJson(json);
-            if (_miniForm != null && !_miniForm.IsDisposed && _miniForm.Visible) _miniForm.PostJson(json);
-            if (_wallpaperForm != null && !_wallpaperForm.IsDisposed && !stageVisible) _wallpaperForm.PostJson(json);
+            if (miniVisible) _miniForm.PostJson(json);
+            if (wpVisible) _wallpaperForm.PostJson(json);
         }
 
         private void BroadcastAllState()
@@ -1010,9 +1066,17 @@ namespace AuraPlay
             BroadcastState();
         }
 
+        private int _wpTickSkip;
         private void BroadcastTick()
         {
             if (_currentState == null) return;
+            bool stageVisible = _stageForm != null && !_stageForm.IsDisposed && _stageForm.Visible && _stageForm.WindowState != FormWindowState.Minimized && !_stageForm.IsWebViewSuspended;
+            bool miniVisible = _miniForm != null && !_miniForm.IsDisposed && _miniForm.Visible && !_miniForm.IsWebViewSuspended;
+            bool wpCanReceive = _wallpaperForm != null && !_wallpaperForm.IsDisposed && !_wallpaperForm.IsWebViewSuspended;
+            // When windowed Stage sits in front of Wallpaper, throttle Wallpaper ticks to every 3rd poll (~1.35s)
+            bool wpSend = wpCanReceive && (!stageVisible || ((++_wpTickSkip & 3) == 0));
+            if (!stageVisible && !miniVisible && !wpSend) return;
+
             string json = JsonUtil.Serialize(new
             {
                 type = "tick",
@@ -1029,7 +1093,9 @@ namespace AuraPlay
                     repeatMode = _currentState.repeatMode
                 }
             });
-            BroadcastRaw(json);
+            if (stageVisible) _stageForm.PostJson(json);
+            if (miniVisible) _miniForm.PostJson(json);
+            if (wpSend) _wallpaperForm.PostJson(json);
         }
 
         private void BroadcastState()
@@ -1045,7 +1111,7 @@ namespace AuraPlay
         private void BroadcastSettings()
         {
             string customVideoUrl = (!string.IsNullOrEmpty(_settings.customVideoPath) && File.Exists(_settings.customVideoPath))
-                ? "https://media.auraplay.local/custom-video?t=" + File.GetLastWriteTimeUtc(_settings.customVideoPath).Ticks
+                ? LocalMediaServer.BuildCustomVideoUrl(File.GetLastWriteTimeUtc(_settings.customVideoPath).Ticks)
                 : "";
 
             string json = JsonUtil.Serialize(new
@@ -1064,9 +1130,9 @@ namespace AuraPlay
 
         private void BroadcastRaw(string json)
         {
-            if (_stageForm != null && !_stageForm.IsDisposed && _stageForm.Visible) _stageForm.PostJson(json);
-            if (_miniForm != null && !_miniForm.IsDisposed && _miniForm.Visible) _miniForm.PostJson(json);
-            if (_wallpaperForm != null && !_wallpaperForm.IsDisposed) _wallpaperForm.PostJson(json);
+            if (_stageForm != null && !_stageForm.IsDisposed && _stageForm.Visible && !_stageForm.IsWebViewSuspended) _stageForm.PostJson(json);
+            if (_miniForm != null && !_miniForm.IsDisposed && _miniForm.Visible && !_miniForm.IsWebViewSuspended) _miniForm.PostJson(json);
+            if (_wallpaperForm != null && !_wallpaperForm.IsDisposed && !_wallpaperForm.IsWebViewSuspended) _wallpaperForm.PostJson(json);
         }
 
         private void RunOnUi(Action action)
@@ -1488,6 +1554,7 @@ namespace AuraPlay
 
                     case "toggleFullscreen":
                         _stageForm?.ToggleFullscreen();
+                        SyncWallpaperPerfMode();
                         break;
 
                     case "dragStart":
@@ -1731,6 +1798,7 @@ namespace AuraPlay
         {
             _pollTimer?.Stop();
             _audioTimer?.Stop();
+            LocalMediaServer.Stop();
             _booster?.Dispose();
             _audio?.Dispose();
             _hotkeys?.Dispose();

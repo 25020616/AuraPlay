@@ -31,6 +31,7 @@ $sources = @(
     (Join-Path $src "SpotifyBridge.cs"),
     (Join-Path $src "SpotifyConnectService.cs"),
     (Join-Path $src "MetadataService.cs"),
+    (Join-Path $src "LocalMediaServer.cs"),
     (Join-Path $src "WebViewHostHelper.cs"),
     (Join-Path $src "DesktopWallpaperForm.cs"),
     (Join-Path $src "MiniPlayerForm.cs"),

@@ -8,6 +8,8 @@
 
   const $ = (id) => document.getElementById(id);
   const elCard = $('miniCard');
+  const elAmbient1 = $('miniAmbient');
+  const elAmbient2 = $('miniAmbient2');
   const elArt = $('miniArt');
   const elLiveBadge = $('miniLiveBadge');
   const elTitleBox = $('titleBox');
@@ -16,6 +18,7 @@
   const elSub = $('miniSub');
   const elProgress = $('miniProgress');
   const elProgressFill = $('miniProgressFill');
+  const elProgressComet = $('miniProgressComet');
   const elElapsed = $('miniElapsed');
   const elDuration = $('miniDuration');
   const elDrawer = $('miniDrawer');
@@ -70,6 +73,12 @@
   let clockIsPlaying = false;
   let lastElapsedStr = '';
   let lastDurStr = '';
+  let lastProgRatio = -1;
+  let lastBassApplied = -1;
+  let lastEnergyApplied = -1;
+  let lastMiniEqMs = 0;
+  let miniRafId = 0;
+  let miniTimerId = 0;
   let isDraggingMiniVol = false;
 
   function syncMiniVolUi(vol, muted) {
@@ -198,40 +207,76 @@
     refreshMarquee(elSubBox, elSub);
   }
 
+  function applyMiniProgress(ratio) {
+    const clamped = Math.max(0, Math.min(1, ratio || 0));
+    if (Math.abs(clamped - lastProgRatio) < 0.0008) return;
+    lastProgRatio = clamped;
+    elProgressFill.style.transform = `scaleX(${clamped.toFixed(4)})`;
+    if (elProgressComet) {
+      elProgressComet.style.transform = `translate3d(${((clamped - 1) * 100).toFixed(2)}%, 0, 0)`;
+    }
+  }
+
+  function ensureMiniRaf() {
+    if (!miniRafId && !miniTimerId && !document.hidden) {
+      miniRafId = requestAnimationFrame(tick);
+    }
+  }
+
   function tick(now) {
-    if (document.hidden) { requestAnimationFrame(tick); return; }
+    miniRafId = 0;
+    if (document.hidden) return;
     const pos = getPosMs();
     const dur = state.durationMs || 0;
-    const pct = dur > 0 ? Math.min(100, (pos / dur) * 100) : 0;
-    elProgressFill.style.width = pct.toFixed(2) + '%';
+    applyMiniProgress(dur > 0 ? (pos / dur) : 0);
     const eStr = formatTime(pos);
     const dStr = formatTime(dur);
     if (eStr !== lastElapsedStr) { lastElapsedStr = eStr; elElapsed.textContent = eStr; }
     if (dStr !== lastDurStr) { lastDurStr = dStr; elDuration.textContent = dStr; }
 
-    // Smooth audio levels
+    // Smooth audio levels (delta-gated CSS vars so idle state never restyles the card 60x/sec!)
     audioSmooth.bass += (audioTarget.bass - audioSmooth.bass) * 0.28;
     audioSmooth.energy += (audioTarget.energy - audioSmooth.energy) * 0.26;
     for (let i = 0; i < 16; i++) {
       audioSmooth.bands[i] += ((audioTarget.bands[i] || 0) - audioSmooth.bands[i]) * 0.34;
     }
 
-    elCard.style.setProperty('--bass', audioSmooth.bass.toFixed(3));
-    elCard.style.setProperty('--energy', audioSmooth.energy.toFixed(3));
-
-    // Animate 5-bar album cover equalizer & 7-bar inline wave
-    const t = now * 0.006;
-    for (let i = 0; i < artEqBars.length; i++) {
-      const bandVal = audioSmooth.bands[i * 3] || 0;
-      const idleWave = state.isPlaying ? (0.22 + Math.abs(Math.sin(t + i * 0.9)) * 0.35) : 0.12;
-      const v = state.isPlaying ? Math.max(idleWave * 0.65, bandVal) : 0.14;
-      artEqBars[i].style.height = Math.round(2.5 + v * 9) + 'px';
+    if (Math.abs(audioSmooth.bass - lastBassApplied) > 0.008 || Math.abs(audioSmooth.energy - lastEnergyApplied) > 0.008) {
+      lastBassApplied = audioSmooth.bass;
+      lastEnergyApplied = audioSmooth.energy;
+      elCard.style.setProperty('--bass', audioSmooth.bass.toFixed(3));
+      elCard.style.setProperty('--energy', audioSmooth.energy.toFixed(3));
     }
-    for (let i = 0; i < waveInlineBars.length; i++) {
-      const bandVal = audioSmooth.bands[i * 2 + 1] || 0;
-      const idleWave = state.isPlaying ? (0.18 + Math.abs(Math.sin(t * 0.85 + i * 0.7)) * 0.32) : 0.12;
-      const v = state.isPlaying ? Math.max(idleWave * 0.6, bandVal) : 0.14;
-      waveInlineBars[i].style.height = Math.round(2.5 + v * 7.5) + 'px';
+
+    // Paced 30fps ambient orb drift (zero 180Hz CSS keyframe wakes!)
+    if (elAmbient1 && elAmbient2) {
+      const ot = now * 0.00028;
+      const ax = (Math.sin(ot) * 11 + 11).toFixed(1);
+      const ay = (Math.cos(ot * 0.8) * 7 + 7).toFixed(1);
+      const as = (1 + audioSmooth.bass * 0.24).toFixed(3);
+      elAmbient1.style.transform = `translate3d(${ax}px, ${ay}px, 0) scale(${as})`;
+      const bx = (-Math.sin(ot * 0.78) * 12 - 12).toFixed(1);
+      const by = (-Math.cos(ot * 0.65) * 5 - 5).toFixed(1);
+      const bs = (1 + audioSmooth.energy * 0.2).toFixed(3);
+      elAmbient2.style.transform = `translate3d(${bx}px, ${by}px, 0) scale(${bs})`;
+    }
+
+    // Pure GPU transform: scaleY() equalizers at ~20Hz (ZERO 60fps layout reflows!)
+    if (now - lastMiniEqMs >= 48) {
+      lastMiniEqMs = now;
+      const t = now * 0.006;
+      for (let i = 0; i < artEqBars.length; i++) {
+        const bandVal = audioSmooth.bands[i * 3] || 0;
+        const idleWave = state.isPlaying ? (0.22 + Math.abs(Math.sin(t + i * 0.9)) * 0.35) : 0.12;
+        const v = state.isPlaying ? Math.max(idleWave * 0.65, bandVal) : 0.14;
+        artEqBars[i].style.transform = `scaleY(${(0.22 + v * 0.78).toFixed(3)})`;
+      }
+      for (let i = 0; i < waveInlineBars.length; i++) {
+        const bandVal = audioSmooth.bands[i * 2 + 1] || 0;
+        const idleWave = state.isPlaying ? (0.18 + Math.abs(Math.sin(t * 0.85 + i * 0.7)) * 0.32) : 0.12;
+        const v = state.isPlaying ? Math.max(idleWave * 0.6, bandVal) : 0.14;
+        waveInlineBars[i].style.transform = `scaleY(${(0.25 + v * 0.75).toFixed(3)})`;
+      }
     }
 
     // Temporary volume HUD or live synced lyric line with smooth slide-in + auto marquee!
@@ -256,9 +301,14 @@
       setSubTextAnimated(state.artist || (state.connected ? 'Spotify' : 'Spotify Desktop'), false);
     }
 
-    requestAnimationFrame(tick);
+    const nextMiniDelay = state.isPlaying ? 30 : 110;
+    miniTimerId = setTimeout(() => {
+      miniTimerId = 0;
+      if (!document.hidden) miniRafId = requestAnimationFrame(tick);
+    }, nextMiniDelay);
   }
-  requestAnimationFrame(tick);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) ensureMiniRaf(); });
+  ensureMiniRaf();
 
   // Cursor spotlight tracking + smooth native dragging anywhere on empty card
   elCard.addEventListener('pointermove', (e) => {
@@ -337,7 +387,7 @@
     state.positionMs = posMs;
     state.updatedAtMs = Date.now();
     syncMiniClock(posMs, state.updatedAtMs, state.isPlaying, true);
-    elProgressFill.style.width = (ratio * 100).toFixed(2) + '%';
+    applyMiniProgress(ratio);
     post({ type: 'seek', positionMs: posMs });
   };
   elProgress.addEventListener('pointerdown', (e) => {
@@ -425,8 +475,8 @@
     host.addEventListener('message', (ev) => {
       const msg = ev.data;
       if (!msg || typeof msg !== 'object') return;
-      if (msg.type === 'tick') applyTick(msg.data);
-      else if (msg.type === 'state') applyState(msg.data);
+      if (msg.type === 'tick') { applyTick(msg.data); ensureMiniRaf(); }
+      else if (msg.type === 'state') { applyState(msg.data); ensureMiniRaf(); }
       else if (msg.type === 'settings') applySettings(msg.data);
       else if (msg.type === 'livePalette') {
         liveOverridePalette = { primary: msg.primary, secondary: msg.secondary, accent: msg.accent };

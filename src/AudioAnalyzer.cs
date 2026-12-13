@@ -156,6 +156,7 @@ namespace AuraPlay
                 for (int i = 0; i < N; i++)
                     hann[i] = 0.5 * (1.0 - Math.Cos(2.0 * Math.PI * i / (N - 1)));
 
+                bool wasSilent = false;
                 while (_running)
                 {
                     uint packetFrames = 0;
@@ -215,6 +216,7 @@ namespace AuraPlay
 
                     if (gotSamples)
                     {
+                        wasSilent = false;
                         for (int i = 0; i < N; i++)
                         {
                             re[i] = ring[(ringIdx + i) & (N - 1)] * hann[i];
@@ -262,22 +264,30 @@ namespace AuraPlay
                     }
                     else
                     {
-                        lock (_lock)
+                        if (!wasSilent)
                         {
-                            for (int i = 0; i < 16; i++)
+                            bool stillActive;
+                            lock (_lock)
                             {
-                                smooth[i] *= 0.84f;
-                                _bands16[i] = smooth[i];
+                                for (int i = 0; i < 16; i++)
+                                {
+                                    smooth[i] *= 0.80f;
+                                    if (smooth[i] < 0.002f) smooth[i] = 0f;
+                                    _bands16[i] = smooth[i];
+                                }
+                                _bass = _bass < 0.002f ? 0f : _bass * 0.80f;
+                                _mid = _mid < 0.002f ? 0f : _mid * 0.80f;
+                                _treble = _treble < 0.002f ? 0f : _treble * 0.80f;
+                                _energy = _energy < 0.002f ? 0f : _energy * 0.80f;
+                                _flux = _flux < 0.002f ? 0f : _flux * 0.68f;
+                                stillActive = _energy > 0f || _bass > 0f;
                             }
-                            _bass *= 0.84f;
-                            _mid *= 0.84f;
-                            _treble *= 0.84f;
-                            _energy *= 0.84f;
-                            _flux *= 0.72f;
+                            if (!stillActive) wasSilent = true;
                         }
                     }
 
-                    Thread.Sleep(28);
+                    // Active: ~19Hz (matches 15Hz UI broadcast with zero redundant FFTs); Idle/Silent: 5Hz (0% CPU!)
+                    Thread.Sleep(wasSilent ? 200 : 52);
                 }
 
                 var stopFn = GetVTable<AudioClientNoArgFn>(audioClient, 11);

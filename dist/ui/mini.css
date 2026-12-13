@@ -87,8 +87,6 @@ button { cursor: pointer; }
   width: 195px;
   height: 195px;
   background: radial-gradient(circle, color-mix(in srgb, var(--aura) 38%, transparent) 0%, transparent 70%);
-  transform: scale(calc(1 + var(--bass) * 0.24));
-  animation: orb-drift-a 11s ease-in-out infinite alternate;
   transition: background 600ms var(--ease);
 }
 
@@ -98,17 +96,6 @@ button { cursor: pointer; }
   width: 170px;
   height: 170px;
   background: radial-gradient(circle, color-mix(in srgb, var(--aura-accent) 24%, transparent) 0%, transparent 70%);
-  transform: scale(calc(1 + var(--energy) * 0.2));
-  animation: orb-drift-b 14s ease-in-out infinite alternate;
-}
-
-@keyframes orb-drift-a {
-  from { translate: 0 0; }
-  to   { translate: 22px 14px; }
-}
-@keyframes orb-drift-b {
-  from { translate: 0 0; }
-  to   { translate: -24px -10px; }
 }
 
 /* Cursor-tracking subtle Liquid Glass rim light */
@@ -145,9 +132,9 @@ button { cursor: pointer; }
   border: 1px solid rgba(214, 232, 255, 0.32);
   box-shadow:
     0 8px 22px rgba(2, 6, 18, 0.52),
-    0 0 calc(10px + var(--bass) * 18px) color-mix(in srgb, var(--aura) 42%, transparent);
+    0 0 18px color-mix(in srgb, var(--aura) 44%, transparent);
   transform: scale(calc(1 + var(--bass) * 0.042));
-  transition: box-shadow 110ms linear;
+  will-change: transform;
 }
 
 .mini-art-wrap img {
@@ -166,23 +153,19 @@ button { cursor: pointer; }
   100% { opacity: 1; transform: scale(1); }
 }
 
-/* Subtle glossy glass sweep over album art */
+/* Subtle glossy glass sweep over album art on hover (zero 180Hz idle compositor wakes!) */
 .mini-art-sheen {
   position: absolute;
   inset: -40%;
   width: 55%;
   background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.24), transparent);
   transform: translateX(-160%) rotate(24deg);
+  transition: transform 680ms var(--ease);
   pointer-events: none;
 }
 
-body.is-playing .mini-art-sheen {
-  animation: art-sheen-sweep 7.5s ease-in-out infinite;
-}
-
-@keyframes art-sheen-sweep {
-  0%, 72% { transform: translateX(-160%) rotate(24deg); }
-  100%    { transform: translateX(340%) rotate(24deg); }
+.mini-card:hover .mini-art-sheen {
+  transform: translateX(340%) rotate(24deg);
 }
 
 /* Sleek micro equalizer pill along bottom-left of album cover */
@@ -196,17 +179,18 @@ body.is-playing .mini-art-sheen {
   height: 15px;
   padding: 2.5px 4.5px;
   border-radius: 6px;
-  background: rgba(8, 8, 10, 0.65);
-  backdrop-filter: blur(8px);
+  background: rgba(8, 8, 12, 0.78);
   border: 1px solid rgba(255, 255, 255, 0.2);
 }
 
 .mini-art-eq i {
   width: 2px;
-  height: 3px;
+  height: 11px;
   border-radius: 999px;
   background: linear-gradient(180deg, #ffffff, var(--aura-accent));
-  transition: height 60ms linear;
+  transform-origin: bottom center;
+  transform: scaleY(0.25);
+  will-change: transform;
 }
 
 .mini-live-badge {
@@ -365,17 +349,28 @@ body.is-playing .mini-art-sheen {
 .mini-progress-fill {
   position: relative;
   height: 100%;
-  width: 0%;
+  width: 100%;
   border-radius: 999px;
   background: linear-gradient(90deg, var(--aura), color-mix(in srgb, var(--aura-accent) 76%, white));
   box-shadow: 0 0 10px color-mix(in srgb, var(--aura-accent) 70%, transparent);
-  transition: width 110ms linear, background 420ms var(--ease);
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
+  transition: background 420ms var(--ease);
 }
 
-/* Glowing comet tip at current playback position */
+/* Glowing comet tip at current playback position (100% GPU translate3d, zero width reflow!) */
+.progress-comet-track {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform: translate3d(-100%, 0, 0);
+  will-change: transform;
+}
+
 .progress-comet {
   position: absolute;
-  right: -2px;
+  right: -3.5px;
   top: 50%;
   width: 7px;
   height: 7px;
@@ -411,11 +406,13 @@ body.is-playing .progress-comet,
 
 .mini-wave-inline i {
   width: 2px;
-  height: 3px;
+  height: 10px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--aura-accent) 76%, white);
   opacity: 0.72;
-  transition: height 65ms linear;
+  transform-origin: center center;
+  transform: scaleY(0.28);
+  will-change: transform;
 }
 
 .mini-controls {
@@ -447,9 +444,9 @@ body.is-playing .progress-comet,
   background: linear-gradient(135deg, color-mix(in srgb, var(--aura-accent) 76%, white), var(--aura));
   box-shadow:
     0 4px 16px color-mix(in srgb, var(--aura) 52%, transparent),
-    0 0 calc(8px + var(--bass) * 14px) color-mix(in srgb, var(--aura-accent) 48%, transparent),
+    0 0 14px color-mix(in srgb, var(--aura-accent) 44%, transparent),
     inset 0 1px 0 rgba(255, 255, 255, 0.65);
-  transition: transform 180ms var(--spring), background 420ms var(--ease), box-shadow 220ms;
+  transition: transform 180ms var(--spring), background 420ms var(--ease);
 }
 
 .mini-play-btn:hover {

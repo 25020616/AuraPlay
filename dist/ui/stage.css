@@ -124,11 +124,11 @@ button {
   filter: blur(var(--bg-blur)) saturate(1.26) contrast(1.07) brightness(calc(1.06 - var(--bg-dim) * 0.65));
   transform: translate3d(0, 0, 0) scale(calc(1.06 + var(--audio-bass) * 0.045));
   transition: opacity 0.9s var(--ease);
-  will-change: opacity, transform;
 }
 
 .album-bg-image.is-visible {
   opacity: 0.90;
+  will-change: opacity, transform;
 }
 
 body.backdrop-album .album-bg-image.is-visible {
@@ -161,13 +161,22 @@ body.backdrop-fluid .album-bg-image.is-visible {
   opacity: 0.90;
 }
 
-/* Skip compositing covered 1080p blurred artwork & fluid canvas behind an active full-screen video */
+/* Skip compositing covered 1080p blurred artwork & fluid/particle canvases behind an active full-screen video */
 body.has-video-playing .album-bg-image.is-visible {
   opacity: 0 !important;
+  will-change: auto;
 }
 
-body.has-video-playing #fluidCanvas {
+body.has-video-playing #fluidCanvas,
+body.has-video-playing #particleCanvas {
   opacity: 0;
+}
+
+/* Freeze all CSS keyframe animations while background Desktop Wallpaper is covered by Stage -> 0.0% idle CPU! */
+body.is-throttled *,
+body.is-throttled *::before,
+body.is-throttled *::after {
+  animation-play-state: paused !important;
 }
 
 /* Cinema readability scrim: keeps theme art vivid while ensuring lyrics & clock pop cleanly */
@@ -212,11 +221,13 @@ body.no-edge-glow .edge-aura {
 .edge-aura-inner {
   position: absolute;
   inset: 0;
-  /* Static cached shadow + pure GPU-composited opacity pulse (ZERO 60fps full-screen box-shadow blur repaints!) */
-  box-shadow:
-    inset 0 0 56px color-mix(in srgb, var(--aura-primary) 78%, transparent),
-    inset 0 0 118px color-mix(in srgb, var(--aura-accent) 36%, transparent),
-    inset 0 0 3px color-mix(in srgb, var(--aura-accent) 85%, white);
+  /* Pure GPU CSS linear-gradient perimeter glow + crisp rim (ZERO 1920x1080 118px Skia blur bitmap!) */
+  border: 1.5px solid color-mix(in srgb, var(--aura-accent) 58%, rgba(255, 255, 255, 0.32));
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--aura-primary) 54%, transparent) 0%, color-mix(in srgb, var(--aura-accent) 18%, transparent) 44px, transparent 108px),
+    linear-gradient(0deg,   color-mix(in srgb, var(--aura-primary) 54%, transparent) 0%, color-mix(in srgb, var(--aura-accent) 18%, transparent) 44px, transparent 108px),
+    linear-gradient(90deg,  color-mix(in srgb, var(--aura-primary) 50%, transparent) 0%, color-mix(in srgb, var(--aura-accent) 16%, transparent) 42px, transparent 104px),
+    linear-gradient(270deg, color-mix(in srgb, var(--aura-primary) 50%, transparent) 0%, color-mix(in srgb, var(--aura-accent) 16%, transparent) 42px, transparent 104px);
   opacity: calc(0.46 + var(--audio-bass) * 0.54);
   will-change: opacity;
 }
@@ -230,13 +241,21 @@ body.no-edge-glow .edge-aura {
   contain: layout style;
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
-  backdrop-filter: blur(12px) saturate(165%) brightness(1.05);
-  -webkit-backdrop-filter: blur(12px) saturate(165%) brightness(1.05);
+  backdrop-filter: blur(10px) saturate(160%) brightness(1.05);
+  -webkit-backdrop-filter: blur(10px) saturate(160%) brightness(1.05);
   box-shadow:
     inset 0 1.5px 1px var(--glass-highlight),
     inset 0 -1px 2px var(--glass-bottom-rim),
     inset 1px 0 1px rgba(255, 255, 255, 0.16),
     var(--glass-shadow);
+}
+
+/* Never allocate GPU backdrop-filter blur buffers for hidden popovers, toasts or cards! */
+.glass-popover:not(.is-open),
+.launch-card:not(.is-visible),
+.hud-toast:not(.is-visible) {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 .liquid-glass::before,
@@ -343,15 +362,13 @@ body.no-edge-glow .edge-aura {
 
 .brand-eq i {
   width: 2px;
-  height: 5px;
+  height: 13px;
   border-radius: 999px;
   background: #f5f9ff;
-  transition: height 75ms linear;
+  transform-origin: center center;
+  transform: scaleY(0.35);
+  will-change: transform;
 }
-
-.brand-eq i:nth-child(2) { height: 9px; }
-.brand-eq i:nth-child(3) { height: 12px; }
-.brand-eq i:nth-child(4) { height: 8px; }
 
 .brand-details {
   display: inline-flex;
@@ -409,12 +426,6 @@ body.no-edge-glow .edge-aura {
   border-radius: 50%;
   background: #4ade80;
   box-shadow: 0 0 9px rgba(74, 222, 128, 0.9);
-  animation: live-pulse 2.2s ease-in-out infinite;
-}
-
-@keyframes live-pulse {
-  0%, 100% { transform: scale(1); opacity: 1; }
-  50%      { transform: scale(1.3); opacity: 0.7; }
 }
 
 .live-dot-wrap.is-idle .live-dot {
@@ -622,13 +633,7 @@ body.search-open .clock-stage {
   color: color-mix(in srgb, var(--aura-accent) 40%, #f4f8ff);
   text-shadow: 0 2px 16px rgba(3, 8, 22, 0.78), 0 0 16px color-mix(in srgb, var(--aura-accent) 35%, transparent);
   margin-bottom: 4px;
-  animation: date-float-wave 5.2s ease-in-out infinite alternate;
   will-change: transform;
-}
-
-@keyframes date-float-wave {
-  0%   { transform: translateY(0px) scale(1); opacity: 0.84; }
-  100% { transform: translateY(-4px) scale(1.025); opacity: 1; }
 }
 
 .clock-motion-shell {
@@ -645,10 +650,6 @@ body.search-open .clock-stage {
   display: inline-flex;
   align-items: baseline;
   justify-content: center;
-  /* Static cached drop-shadow — clock breathes dynamically via GPU-composited .clock-motion-shell! */
-  filter:
-    drop-shadow(0 10px 26px rgba(3, 8, 24, 0.58))
-    drop-shadow(0 0 22px color-mix(in srgb, var(--aura-accent) 38%, transparent));
 }
 
 .clk-digit,
@@ -663,10 +664,15 @@ body.search-open .clock-stage {
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  will-change: transform, opacity;
+}
+
+/* Drop-shadow isolated on static digits so pulsing .clk-colon NEVER re-rasterizes the clock shadow 60-180x/sec! */
+.clk-digit {
+  filter: drop-shadow(0 8px 18px rgba(3, 8, 24, 0.56));
 }
 
 .clk-digit.is-flipping {
+  will-change: transform, opacity;
   animation: digit-roll-in 440ms var(--spring) both;
 }
 
@@ -679,7 +685,7 @@ body.search-open .clock-stage {
   margin: 0 0.03em;
   transform: translateY(-0.07em) scale(calc(0.94 + var(--audio-bass) * 0.16));
   opacity: calc(0.55 + var(--audio-pulse) * 0.45);
-  transition: opacity 120ms linear;
+  will-change: transform, opacity;
 }
 
 /* QoL HUD Toast Notification (floats cleanly above bottom dock — zero overlap with clock/date!) */
@@ -1182,12 +1188,12 @@ body.popover-open .lyrics-stage.is-active {
 }
 
 .lyric-ghost.is-leaving {
-  animation: lyric-ghost-out 340ms var(--ease) forwards;
+  animation: lyric-ghost-out 190ms var(--ease) forwards;
 }
 
 @keyframes lyric-ghost-out {
-  0%   { opacity: 0.78; transform: translate3d(0, 0, 0) scale(1); }
-  100% { opacity: 0; transform: translate3d(0, -26px, 0) scale(0.92); }
+  0%   { opacity: 0.42; transform: translate3d(0, -10px, 0) scale(0.96); }
+  100% { opacity: 0; transform: translate3d(0, -44px, 0) scale(0.86); }
 }
 
 .lyric-current {
@@ -1315,15 +1321,9 @@ body.popover-open .lyrics-stage.is-active {
   margin-bottom: 8px;
   box-shadow:
     0 20px 54px rgba(2, 6, 18, 0.65),
-    0 0 calc(24px + var(--audio-bass) * 40px) color-mix(in srgb, var(--aura-primary) 52%, transparent),
+    0 0 34px color-mix(in srgb, var(--aura-primary) 52%, transparent),
     inset 0 1.5px 1px rgba(255, 255, 255, 0.45);
-  animation: cover-levitate 5.8s ease-in-out infinite alternate;
-  transform: scale(calc(1 + var(--audio-bass) * 0.06));
-}
-
-@keyframes cover-levitate {
-  0%   { translate: 0 0; rotate: -0.9deg; }
-  100% { translate: 0 -8px; rotate: 0.9deg; }
+  will-change: transform;
 }
 
 .art-morph-in {
@@ -1381,11 +1381,13 @@ body.popover-open .lyrics-stage.is-active {
 
 .fallback-wave span {
   width: 4px;
-  height: 8px;
+  height: 36px;
   border-radius: 999px;
   background: linear-gradient(180deg, #ffffff, var(--aura-primary));
   box-shadow: 0 0 14px color-mix(in srgb, var(--aura-accent) 60%, transparent);
-  transition: height 70ms linear;
+  transform-origin: center center;
+  transform: scaleY(0.22);
+  will-change: transform;
 }
 
 .fallback-lyric-badge {
@@ -1789,7 +1791,7 @@ body.is-playing .dock-play-btn .icon-pause { opacity: 1; transform: scale(1) rot
 .dock-progress { position: relative; height: 10px; display: flex; align-items: center; cursor: pointer; margin-top: 1px; }
 .dock-progress-bg { width: 100%; height: 3.5px; border-radius: 999px; background: rgba(214, 232, 255, 0.22); overflow: hidden; transition: height 160ms var(--ease); }
 .dock-progress:hover .dock-progress-bg { height: 5.5px; }
-.dock-progress-fill { height: 100%; width: 0%; border-radius: 999px; background: linear-gradient(90deg, var(--aura-primary), color-mix(in srgb, var(--aura-accent) 75%, white)); box-shadow: 0 0 12px color-mix(in srgb, var(--aura-accent) 85%, transparent); transition: width 120ms linear, background 420ms var(--ease); }
+.dock-progress-fill { height: 100%; width: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--aura-primary), color-mix(in srgb, var(--aura-accent) 75%, white)); box-shadow: 0 0 12px color-mix(in srgb, var(--aura-accent) 85%, transparent); transform-origin: left center; transform: scaleX(0); will-change: transform; transition: background 420ms var(--ease); }
 
 .dock-mini-eq {
   display: flex;
@@ -1801,10 +1803,12 @@ body.is-playing .dock-play-btn .icon-pause { opacity: 1; transform: scale(1) rot
 
 .dock-mini-eq i {
   width: 2.5px;
-  height: 4px;
+  height: 18px;
   border-radius: 999px;
   background: linear-gradient(180deg, #ffffff, var(--aura-accent));
-  transition: height 65ms linear;
+  transform-origin: bottom center;
+  transform: scaleY(0.22);
+  will-change: transform;
 }
 
 .dock-actions { display: flex; align-items: center; gap: 2px; }
@@ -2807,11 +2811,13 @@ body.is-playing .dock-play-btn .icon-pause { opacity: 1; transform: scale(1) rot
 
 .wp-progress-fill {
   height: 100%;
-  width: 0%;
+  width: 100%;
   border-radius: 999px;
   background: linear-gradient(90deg, var(--aura-primary), #ffffff);
   box-shadow: 0 0 10px var(--aura-accent);
-  transition: width 120ms linear;
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
 }
 
 .wp-visualizer {
@@ -2825,11 +2831,13 @@ body.is-playing .dock-play-btn .icon-pause { opacity: 1; transform: scale(1) rot
 
 .wp-visualizer span {
   width: 3px;
-  height: 6px;
+  height: 31px;
   border-radius: 999px;
   background: linear-gradient(180deg, #ffffff, var(--aura-accent));
   box-shadow: 0 0 10px color-mix(in srgb, var(--aura-accent) 60%, transparent);
-  transition: height 65ms linear;
+  transform-origin: bottom center;
+  transform: scaleY(0.18);
+  will-change: transform;
 }
 
 body.mode-wallpaper .top-chrome,

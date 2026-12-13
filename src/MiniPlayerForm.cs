@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -18,12 +19,14 @@ namespace AuraPlay
 
         private readonly WebView2 _webView;
         private readonly string _uiDir;
-        private readonly Func<string> _getCustomVideoPath;
         private readonly Action<string> _onMessage;
         private readonly Action<int, int> _onPositionSaved;
         private bool _ready;
+        private bool _wantSuspended;
         private bool _initializedPos;
         private bool _suppressSave;
+
+        public bool IsWebViewSuspended => _wantSuspended || (_webView?.CoreWebView2?.IsSuspended == true);
 
         private int ScaleDpi(int logicalPx)
         {
@@ -39,13 +42,11 @@ namespace AuraPlay
 
         public MiniPlayerForm(
             string uiDir,
-            Func<string> getCustomVideoPath,
             Action<string> onMessage,
             Action<int, int> onPositionSaved,
             AppSettings settings)
         {
             _uiDir = uiDir;
-            _getCustomVideoPath = getCustomVideoPath;
             _onMessage = onMessage;
             _onPositionSaved = onPositionSaved;
 
@@ -217,7 +218,6 @@ namespace AuraPlay
                 await WebViewHostHelper.ConfigureWebViewAsync(
                     _webView,
                     _uiDir,
-                    _getCustomVideoPath,
                     OnWebMessage,
                     "https://app.auraplay.local/mini.html");
             }
@@ -237,9 +237,34 @@ namespace AuraPlay
             _onMessage?.Invoke(raw);
         }
 
+        public async void SuspendWebViewAsync()
+        {
+            _wantSuspended = true;
+            try
+            {
+                await Task.Delay(50);
+                if (!_wantSuspended || Visible || IsDisposed || _webView?.CoreWebView2 == null) return;
+                if (!_webView.CoreWebView2.IsSuspended)
+                    await _webView.CoreWebView2.TrySuspendAsync();
+            }
+            catch { }
+        }
+
+        public void ResumeWebView()
+        {
+            _wantSuspended = false;
+            try
+            {
+                if (IsDisposed || _webView?.CoreWebView2 == null) return;
+                if (_webView.CoreWebView2.IsSuspended)
+                    _webView.CoreWebView2.Resume();
+            }
+            catch { }
+        }
+
         public void PostJson(string json)
         {
-            if (!_ready || IsDisposed || _webView?.CoreWebView2 == null) return;
+            if (!_ready || _wantSuspended || IsDisposed || _webView?.CoreWebView2 == null || _webView.CoreWebView2.IsSuspended) return;
             try
             {
                 if (InvokeRequired)

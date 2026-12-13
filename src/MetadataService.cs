@@ -248,11 +248,12 @@ namespace AuraPlay
                         try { File.Delete(f); } catch { }
                     }
                 }
-                // Clean up any interrupted partial MV downloads from previous runs
+                // Clean up any interrupted partial MV downloads from previous runs & cap cached MVs to 4 files
                 foreach (string p in Directory.GetFiles(AppPaths.CacheDir, "mv_*.part"))
                 {
                     try { File.Delete(p); } catch { }
                 }
+                PruneMusicVideoCache(4);
             }
             catch { }
         }
@@ -269,7 +270,7 @@ namespace AuraPlay
                 if (fi.Exists && fi.Length > 100 * 1024)
                 {
                     try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); } catch { }
-                    return "https://media.auraplay.local/mv/" + trackKey + ".mp4";
+                    return LocalMediaServer.BuildMvUrl(trackKey);
                 }
             }
             catch { }
@@ -329,10 +330,10 @@ namespace AuraPlay
                     {
                         File.Move(partPath, finalPath);
                     }
-                    PruneMusicVideoCache(8);
+                    PruneMusicVideoCache(4);
                 }
 
-                return "https://media.auraplay.local/mv/" + trackKey + ".mp4";
+                return LocalMediaServer.BuildMvUrl(trackKey);
             }
             catch
             {
