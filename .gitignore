@@ -1,0 +1,9 @@
+*.tmp
+*.log
+*.user
+*.suo
+*.pdb
+*.part
+cache/
+WebView2/
+settings.json

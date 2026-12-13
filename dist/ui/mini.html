@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AuraPlay Mini</title>
+  <link rel="stylesheet" href="fonts.css" />
+  <link rel="stylesheet" href="mini.css" />
+</head>
+<body>
+  <div class="mini-card" id="miniCard">
+    <!-- Drifting subtle beat-reactive glass backdrop -->
+    <div class="mini-ambient" id="miniAmbient" aria-hidden="true"></div>
+    <div class="mini-ambient-2" id="miniAmbient2" aria-hidden="true"></div>
+    <div class="mini-rim-glow" aria-hidden="true"></div>
+
+    <div class="mini-main">
+      <!-- Left Living Album Artwork + Live Micro Equalizer Pill -->
+      <div class="mini-art-wrap" id="miniArtWrap" title="Double-click to expand Stage">
+        <img id="miniArt" alt="" />
+        <div class="mini-art-sheen" aria-hidden="true"></div>
+        <div class="mini-art-eq" id="miniArtEq" aria-hidden="true">
+          <i></i><i></i><i></i><i></i><i></i>
+        </div>
+        <span class="mini-live-badge" id="miniLiveBadge" title="Spotify Connected"></span>
+      </div>
+
+      <!-- Right Info & Controls -->
+      <div class="mini-body">
+        <div class="mini-top-row">
+          <div class="mini-titles">
+            <!-- Smooth Marquee Title -->
+            <div class="marquee-box" id="titleBox">
+              <div class="marquee-track" id="miniTitle">No Track Playing</div>
+            </div>
+            <!-- Smooth Animated + Marquee Synced Lyric / Artist -->
+            <div class="marquee-box sub-box" id="subBox">
+              <div class="marquee-track mini-sub" id="miniSub">Spotify</div>
+            </div>
+          </div>
+
+          <div class="mini-top-tools">
+            <button class="mini-icon-btn" id="btnPin" type="button" title="Always on Top" aria-label="Always on Top">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1Z"/></svg>
+            </button>
+            <button class="mini-icon-btn" id="btnDrawer" type="button" title="Volume & Wallpaper" aria-label="Volume and Wallpaper">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg>
+            </button>
+            <button class="mini-icon-btn" id="btnExpand" type="button" title="Expand Stage" aria-label="Expand Stage">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Progress Bar (with Live Comet Glow) + Playback Controls -->
+        <div class="mini-bottom-row">
+          <div class="mini-progress-wrap">
+            <div class="mini-progress" id="miniProgress" role="slider" aria-label="Track progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+              <div class="mini-progress-bg">
+                <div class="mini-progress-fill" id="miniProgressFill">
+                  <span class="progress-comet"></span>
+                </div>
+              </div>
+            </div>
+            <div class="mini-times">
+              <span id="miniElapsed">0:00</span>
+              <span class="mini-wave-inline" id="miniWaveInline" aria-hidden="true">
+                <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+              </span>
+              <span id="miniDuration">0:00</span>
+            </div>
+          </div>
+
+          <div class="mini-controls">
+            <button class="mini-ctrl-btn" id="btnPrev" type="button" title="Previous" aria-label="Previous">
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6.5a1 1 0 0 1 2 0v11a1 1 0 1 1-2 0v-11Zm3.6 6.32a1 1 0 0 1 0-1.64l7.8-5.2A1 1 0 0 1 19 6.8v10.4a1 1 0 0 1-1.6.82l-7.8-5.2Z"/></svg>
+            </button>
+            <button class="mini-ctrl-btn mini-play-btn" id="btnPlayPause" type="button" title="Play / Pause" aria-label="Play or Pause">
+              <svg class="icon-play" viewBox="0 0 24 24" fill="currentColor"><path d="M7.5 5.4a1.2 1.2 0 0 1 1.82-1.03l10.2 6.6a1.2 1.2 0 0 1 0 2.06l-10.2 6.6A1.2 1.2 0 0 1 7.5 18.6V5.4Z"/></svg>
+              <svg class="icon-pause" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4.5" width="4.4" height="15" rx="1.6"/><rect x="13.6" y="4.5" width="4.4" height="15" rx="1.6"/></svg>
+            </button>
+            <button class="mini-ctrl-btn" id="btnNext" type="button" title="Next" aria-label="Next">
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 6.5a1 1 0 1 1 2 0v11a1 1 0 1 1-2 0v-11ZM5 6.8a1 1 0 0 1 1.6-.82l7.8 5.2a1 1 0 0 1 0 1.64l-7.8 5.2A1 1 0 0 1 5 17.2V6.8Z"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Optional Everyday Utility Drawer (Volume + Wallpaper + Snap Bottom-Right) -->
+    <div class="mini-drawer" id="miniDrawer" hidden>
+      <div class="drawer-vol">
+        <button class="mini-icon-btn vol-mute-btn" id="btnMute" type="button" title="Mute / Unmute" aria-label="Mute">
+          <svg class="vol-icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>
+          <svg class="vol-icon-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>
+        </button>
+        <input type="range" id="miniVol" min="0" max="200" value="100" aria-label="Spotify Volume (Up to 200% Boost)" />
+        <span class="drawer-vol-num" id="miniVolNum" title="Double-click to reset to 100%">100%</span>
+      </div>
+      <div class="drawer-actions">
+        <button class="drawer-chip" id="btnWallpaper" type="button" title="Live Desktop Wallpaper">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg>
+          <span id="btnWallpaperText">Wallpaper</span>
+        </button>
+        <button class="drawer-chip" id="btnSnapCorner" type="button" title="Dock Bottom-Right">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7l10 10"/><path d="M17 7v10H7"/></svg>
+          <span id="btnSnapCornerText">Dock</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script src="mini.js"></script>
+</body>
+</html>
