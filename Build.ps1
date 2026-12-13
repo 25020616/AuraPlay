@@ -1,9 +1,11 @@
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $dist = Join-Path $root 'dist'
+$rel  = Join-Path $root 'release'
 $src  = Join-Path $root 'src'
 
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
+New-Item -ItemType Directory -Path $rel  -Force | Out-Null
 
 # Locate Roslyn C# compiler (VS BuildTools) or fallback to .NET Framework 4.8 csc.exe
 $roslynCsc = "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe"
@@ -16,12 +18,14 @@ Write-Host "Using C# compiler: $csc"
 
 # Use custom Option 3 Spatial "A" Liquid-Glass multi-resolution icon (16..256px)
 $icoPath = Join-Path $root 'assets\auraplay.ico'
+$pngPath = Join-Path $root 'assets\auraplay-icon.png'
 if (-not (Test-Path $icoPath)) { throw "Missing icon asset: $icoPath" }
 
 $outExe = Join-Path $dist "AuraPlay.exe"
 $sources = @(
     (Join-Path $src "Models.cs"),
     (Join-Path $src "NativeWin32.cs"),
+    (Join-Path $src "WindowsShellRegistration.cs"),
     (Join-Path $src "AudioAnalyzer.cs"),
     (Join-Path $src "AudioBooster.cs"),
     (Join-Path $src "SpotifyBridge.cs"),
@@ -54,5 +58,35 @@ Write-Host "Building AuraPlay.exe..."
 
 if ($LASTEXITCODE -ne 0) { throw "AuraPlay.exe build failed!" }
 
+# Package single-file zero-Admin installer (AuraPlay-Setup.exe) with embedded compressed payload.zip
+$payloadZip = Join-Path $env:TEMP "AuraPlay_payload.zip"
+$setupExe   = Join-Path $rel "AuraPlay-Setup.exe"
+try {
+    if (Test-Path $payloadZip) { Remove-Item $payloadZip -Force }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($dist, $payloadZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+
+    Write-Host "Building single-file AuraPlay-Setup.exe..."
+    $setupSources = @(
+        (Join-Path $src "WindowsShellRegistration.cs"),
+        (Join-Path $src "InstallerProgram.cs")
+    )
+    & $csc /nologo /target:winexe /platform:x64 /optimize+ /langversion:latest /codepage:65001 /utf8output `
+        "/out:$setupExe" "/win32icon:$icoPath" `
+        "/resource:$icoPath,auraplay.ico" `
+        "/resource:$pngPath,auraplay-icon.png" `
+        "/resource:$payloadZip,payload.zip" `
+        "/lib:$fxRef" `
+        /reference:mscorlib.dll /reference:System.dll /reference:System.Core.dll `
+        /reference:System.Drawing.dll /reference:System.Windows.Forms.dll `
+        /reference:System.IO.Compression.dll `
+        @setupSources
+
+    if ($LASTEXITCODE -ne 0) { throw "AuraPlay-Setup.exe build failed!" }
+} finally {
+    Remove-Item $payloadZip -Force -ErrorAction SilentlyContinue
+}
+
 Write-Host "`nBUILD SUCCESS!"
 Get-ChildItem $dist | Select-Object Name, Length
+Get-ChildItem $rel  | Select-Object Name, Length

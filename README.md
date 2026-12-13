@@ -47,15 +47,20 @@
 
 ---
 
-## Quick Launch, Build &amp; Self-Test
+## Download &amp; Install (Windows 10 / 11)
+
+- **Recommended (1-Click Installer — Zero Admin)**: Download &amp; run **[`AuraPlay-Setup.exe`](release/AuraPlay-Setup.exe)** (also on [GitHub Releases](https://github.com/25020616/AuraPlay/releases)).
+  - Installs cleanly to `%LOCALAPPDATA%\Programs\AuraPlay`
+  - Automatically registers **Windows Start Menu &amp; Windows Search** (press `Win` → type `AuraPlay`), `Win + R` → `AuraPlay`, optional Desktop shortcut, and **Windows Settings → Installed Apps** (1-click clean uninstall).
+- **Portable mode**: Launch **`Launch-AuraPlay.bat`** or `dist\AuraPlay.exe` directly — first launch also self-registers AuraPlay into Windows Start Menu &amp; Search automatically.
+
+## Build &amp; Self-Test
 
 ```powershell
-# Launch AuraPlay
-.\Launch-AuraPlay.bat
-
-# Build from source (.NET Framework 4.8 + WebView2, zero NuGet restore needed)
+# Build both dist\AuraPlay.exe and single-file release\AuraPlay-Setup.exe
 powershell -ExecutionPolicy Bypass -File .\Build.ps1
 
-# Run full native self-test suite (33 live checks)
+# Run full native self-test suites
 .\dist\AuraPlay.exe --selftest
+.\release\AuraPlay-Setup.exe --selftest
 ```

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -16,11 +17,19 @@ namespace AuraPlay
         public static int Main(string[] args)
         {
             try { NativeWin32.SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
+            WindowsShellRegistration.ApplyProcessAppUserModelId();
 
             bool selfTest = args != null && args.Any(a => string.Equals(a, "--selftest", StringComparison.OrdinalIgnoreCase));
             if (selfTest)
             {
                 return RunSelfTest();
+            }
+
+            bool uninstall = args != null && args.Any(a => string.Equals(a, "--uninstall", StringComparison.OrdinalIgnoreCase));
+            if (uninstall)
+            {
+                bool quiet = args.Any(a => string.Equals(a, "--quiet", StringComparison.OrdinalIgnoreCase));
+                return RunUninstall(quiet);
             }
 
             bool startMini = args != null && args.Any(a => string.Equals(a, "--mini", StringComparison.OrdinalIgnoreCase));
@@ -34,11 +43,47 @@ namespace AuraPlay
                     return 0;
                 }
 
+                // Automatically register Start Menu shortcut + App Paths on first launch so Windows Search ALWAYS finds AuraPlay!
+                WindowsShellRegistration.EnsureStartMenuRegistered(Application.ExecutablePath);
+
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.Run(new AppCoordinator(startMini, startWallpaper));
                 return 0;
             }
+        }
+
+        private static int RunUninstall(bool quiet)
+        {
+            if (!quiet)
+            {
+                var confirm = MessageBox.Show(
+                    "Remove AuraPlay from your PC (Start Menu, Desktop shortcut, and installed files)?",
+                    "Uninstall AuraPlay",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question);
+                if (confirm != DialogResult.Yes) return 0;
+            }
+
+            // Close any other running AuraPlay instances cleanly before removing binaries
+            try
+            {
+                int myPid = Process.GetCurrentProcess().Id;
+                foreach (var p in Process.GetProcessesByName("AuraPlay"))
+                {
+                    if (p.Id == myPid) continue;
+                    try { p.Kill(); p.WaitForExit(1500); } catch { }
+                }
+            }
+            catch { }
+
+            WindowsShellRegistration.UnregisterAll(Application.ExecutablePath, deleteInstalledDir: true);
+
+            if (!quiet)
+            {
+                MessageBox.Show("AuraPlay has been uninstalled.", "AuraPlay", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            return 0;
         }
 
         private static int RunSelfTest()
@@ -325,6 +370,22 @@ namespace AuraPlay
                 bool procLoopOk = AudioBooster.ProbeProcessLoopbackSupported();
                 check("Win11 WASAPI Process Loopback Activation (Zero-Echo Boost)", procLoopOk,
                     procLoopOk ? "VAD\\Process_Loopback active" : "unsupported");
+            }
+
+            {
+                string tmpLnk = Path.Combine(Path.GetTempPath(), "AuraPlay_selftest_" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".lnk");
+                try
+                {
+                    bool created = WindowsShellRegistration.CreateOrUpdateShortcut(tmpLnk, Application.ExecutablePath);
+                    string readBack = WindowsShellRegistration.ReadShortcutTarget(tmpLnk);
+                    bool lnkOk = created && string.Equals(Path.GetFullPath(readBack), Path.GetFullPath(Application.ExecutablePath), StringComparison.OrdinalIgnoreCase);
+                    check("Windows Start Menu COM Shortcut & AppUserModelID Registration", lnkOk,
+                        lnkOk ? "target=" + Path.GetFileName(readBack) : "failed");
+                }
+                finally
+                {
+                    try { if (File.Exists(tmpLnk)) File.Delete(tmpLnk); } catch { }
+                }
             }
 
             Console.WriteLine(string.Format("=== Result: {0} passed, {1} failed ===", pass, fail));
