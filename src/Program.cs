@@ -336,6 +336,64 @@ namespace AuraPlay
                 string.Format("src={0} wordSynced={1} lines={2} first={3}ms",
                     tgRes?.lyricsSource ?? "none", tgRes?.wordSynced ?? false, tgRes?.lyrics?.Count ?? 0, tgFirst));
 
+            bool variantParityOk = MetadataService.HasMismatchedVariantTag("Muộn Rồi Mà Sao Còn", "Muộn Rồi Mà Sao Còn - Remix")
+                && !MetadataService.HasMismatchedVariantTag("Muộn Rồi Mà Sao Còn (Remix)", "Muộn Rồi Mà Sao Còn - Remix")
+                && MetadataService.HasMismatchedVariantTag("Ngày Mình Chia Tay", "Ngày Mình Chia Tay - Drill")
+                && MetadataService.HasMismatchedVariantTag("Come My Way", "Come My Way - softer version")
+                && !MetadataService.HasMismatchedVariantTag("Come My Way (softer version)", "Come My Way - softer version")
+                && !MetadataService.HasMismatchedVariantTag("Autobahn Nights", "Autobahn Nights - Slowed", allowTempoStretch: true);
+            check("Symmetric Arrangement-Variant Shield (Remix/Drill/Softer vs Slowed)", variantParityOk, "exact parity enforced");
+
+            var mrmscRemix = meta.EnrichTrack("selftest_mrmsc_remix", "Muộn Rồi Mà Sao Còn - Remix", "Sơn Tùng M-TP", "Muộn Rồi Mà Sao Còn (Remix)", 446028, forceRefresh: true);
+            long remixFirst = (mrmscRemix != null && mrmscRemix.lyrics != null && mrmscRemix.lyrics.Count > 0) ? mrmscRemix.lyrics[0].timeMs : 0;
+            long remixLast = (mrmscRemix != null && mrmscRemix.lyrics != null && mrmscRemix.lyrics.Count > 0) ? mrmscRemix.lyrics[mrmscRemix.lyrics.Count - 1].timeMs : 0;
+            bool remixOk = mrmscRemix != null && mrmscRemix.lyricsStatus == "synced" && mrmscRemix.lyrics.Count >= 70
+                && remixFirst >= 1000 && remixFirst <= 5000 && remixLast >= 395000 && remixLast <= 449000;
+            check("Muộn Rồi Mà Sao Còn - Remix Rejects 4:24 Paste & Picks Real 7:26 Remix", remixOk,
+                string.Format("src={0} lines={1} first={2}ms last={3}ms",
+                    mrmscRemix?.lyricsSource ?? "none", mrmscRemix?.lyrics?.Count ?? 0, remixFirst, remixLast));
+
+            var mrmscOrig = meta.EnrichTrack("selftest_mrmsc_orig", "Muộn Rồi Mà Sao Còn", "Sơn Tùng M-TP", "", 275905, forceRefresh: true);
+            long origFirst = (mrmscOrig != null && mrmscOrig.lyrics != null && mrmscOrig.lyrics.Count > 0) ? mrmscOrig.lyrics[0].timeMs : 0;
+            long origLast = (mrmscOrig != null && mrmscOrig.lyrics != null && mrmscOrig.lyrics.Count > 0) ? mrmscOrig.lyrics[mrmscOrig.lyrics.Count - 1].timeMs : 0;
+            bool origOk = mrmscOrig != null && mrmscOrig.lyricsStatus == "synced" && mrmscOrig.wordSynced && mrmscOrig.lyricsSource == "krc"
+                && origFirst >= 28700 && origFirst <= 29550 && origLast >= 258000 && origLast <= 278000;
+            check("Muộn Rồi Mà Sao Còn (Original 4:35) Phase-Locked KRC Word-Sync", origOk,
+                string.Format("src={0} wordSynced={1} lines={2} first={3}ms last={4}ms",
+                    mrmscOrig?.lyricsSource ?? "none", mrmscOrig?.wordSynced ?? false, mrmscOrig?.lyrics?.Count ?? 0, origFirst, origLast));
+
+            var lacTroi = meta.EnrichTrack("selftest_lactroi", "Lạc Trôi", "Sơn Tùng M-TP", "", 233000, forceRefresh: true);
+            long ltLast = (lacTroi != null && lacTroi.lyrics != null && lacTroi.lyrics.Count > 0) ? lacTroi.lyrics[lacTroi.lyrics.Count - 1].timeMs : 0;
+            bool ltOk = lacTroi != null && lacTroi.lyricsStatus == "synced" && lacTroi.lyrics.Count >= 40 && ltLast >= 210000 && ltLast <= 235000;
+            check("Lạc Trôi Duration-Bound Shield Rejects 4:05 YouTube MV Overshoot", ltOk,
+                string.Format("src={0} wordSynced={1} lines={2} last={3}ms (track=233000ms)",
+                    lacTroi?.lyricsSource ?? "none", lacTroi?.wordSynced ?? false, lacTroi?.lyrics?.Count ?? 0, ltLast));
+
+            var htca = meta.EnrichTrack("selftest_htca", "Hãy Trao Cho Anh", "Sơn Tùng M-TP", "", 245000, forceRefresh: true);
+            long htcaFirst = (htca != null && htca.lyrics != null && htca.lyrics.Count > 0) ? htca.lyrics[0].timeMs : 0;
+            long htcaLast = (htca != null && htca.lyrics != null && htca.lyrics.Count > 0) ? htca.lyrics[htca.lyrics.Count - 1].timeMs : 0;
+            bool htcaOk = htca != null && htca.lyricsStatus == "synced" && htca.lyrics.Count >= 80
+                && htcaFirst >= 8500 && htcaLast >= 225000 && htcaLast <= 247500;
+            check("Hãy Trao Cho Anh Rejects 4:11 YouTube MV & Speaker Labels", htcaOk,
+                string.Format("src={0} wordSynced={1} lines={2} first={3}ms last={4}ms",
+                    htca?.lyricsSource ?? "none", htca?.wordSynced ?? false, htca?.lyrics?.Count ?? 0, htcaFirst, htcaLast));
+
+            var nnca = meta.EnrichTrack("selftest_nnca", "Nơi Này Có Anh", "Sơn Tùng M-TP", "", 260000, forceRefresh: true);
+            bool nncaClean = nnca != null && nnca.lyricsStatus == "synced" && nnca.lyrics.Count >= 45
+                && !(nnca.plainLyrics ?? "").Contains("đâ u") && !(nnca.plainLyrics ?? "").Contains("bướ c");
+            check("Nơi Này Có Anh Garbled-Spacing Gate Rejects Broken KRC Spacing", nncaClean,
+                string.Format("src={0} wordSynced={1} lines={2} first={3}ms",
+                    nnca?.lyricsSource ?? "none", nnca?.wordSynced ?? false, nnca?.lyrics?.Count ?? 0,
+                    nnca != null && nnca.lyrics != null && nnca.lyrics.Count > 0 ? nnca.lyrics[0].timeMs : 0));
+
+            var wtRemake = meta.EnrichTrack("selftest_wt_remake", "Wrong Times (Remake)", "YoungPuppy, Dangrangto", "", 214600, forceRefresh: true);
+            long wtLast = (wtRemake != null && wtRemake.lyrics != null && wtRemake.lyrics.Count > 0) ? wtRemake.lyrics[wtRemake.lyrics.Count - 1].timeMs : 0;
+            bool wtOk = wtRemake != null && wtRemake.lyricsStatus == "synced" && wtRemake.lyrics.Count >= 40 && wtLast >= 180000 && wtLast <= 217000;
+            check("Wrong Times (Remake) Matches Dedicated Remake Consensus (Not Original)", wtOk,
+                string.Format("src={0} lines={1} first={2}ms last={3}ms",
+                    wtRemake?.lyricsSource ?? "none", wtRemake?.lyrics?.Count ?? 0,
+                    wtRemake != null && wtRemake.lyrics != null && wtRemake.lyrics.Count > 0 ? wtRemake.lyrics[0].timeMs : 0, wtLast));
+
             var imgodRes = meta.EnrichTrack("selftest_imgod", "I'm God", "Clams Casino", "Instrumental Relics", 276000, forceRefresh: true);
             check("Instrumental Shield Blocks Fan Rap Overlays (I'm God)",
                 imgodRes != null && imgodRes.lyricsStatus == "instrumental",
@@ -468,6 +526,8 @@ namespace AuraPlay
 
         private MediaStateDto _currentState = new MediaStateDto();
         private string _enrichedTrackKey = "";
+        private long _enrichedDurationMs;
+        private long _trackWaitStartMs;
         private TrackEnrichmentResult _currentEnrichment = new TrackEnrichmentResult();
         private bool _pollBusy;
         private long _lastVolumeWriteMs;
@@ -677,6 +737,45 @@ namespace AuraPlay
             catch { }
         }
 
+        private void LaunchTrackEnrichment(string capKey, string capTitle, string capArtist, string capAlbum, long capDur, bool forceRefresh)
+        {
+            _enrichedDurationMs = capDur;
+            Task.Run(async () =>
+            {
+                var enriched = await _meta.EnrichTrackAsync(capKey, capTitle, capArtist, capAlbum, capDur, forceRefresh);
+                if (enriched != null && enriched.trackKey == _enrichedTrackKey)
+                {
+                    _currentEnrichment = enriched;
+                    RunOnUi(() =>
+                    {
+                        ApplyEnrichment(_currentState, enriched);
+                        BroadcastState();
+                    });
+
+                    // Cache remote Apple/iTunes 1080p MV to local SSD at 100% uncontested bandwidth BEFORE starting <video>
+                    // (eliminates 2x simultaneous 20MB download fight, CORS stalls, and network buffering freezes!).
+                    string remoteMv = enriched.musicVideoUrl ?? "";
+                    if (remoteMv.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                        && string.IsNullOrEmpty(MetadataService.GetCachedMusicVideoUrlIfReady(capKey)))
+                    {
+                        string localMv = MetadataService.EnsureMusicVideoCached(capKey, remoteMv, () => _enrichedTrackKey == capKey);
+                        string resolvedMv = !string.IsNullOrEmpty(localMv) ? localMv : remoteMv;
+                        if (!string.IsNullOrEmpty(resolvedMv) && _enrichedTrackKey == capKey)
+                        {
+                            string payload = JsonUtil.Serialize(new { type = "mvCached", trackKey = capKey, url = resolvedMv });
+                            RunOnUi(() =>
+                            {
+                                if (_currentState != null && _currentState.trackKey == capKey)
+                                    _currentState.musicVideoUrl = resolvedMv;
+                                _stageForm?.PostJson(payload);
+                                _wallpaperForm?.PostJson(payload);
+                            });
+                        }
+                    }
+                }
+            });
+        }
+
         private void PollSpotifyAsync()
         {
             if (_pollBusy || _spotify.IsSwitchingTrack) return;
@@ -692,49 +791,33 @@ namespace AuraPlay
                     if (_spotify.IsSwitchingTrack) return;
                     string newKey = st.trackKey ?? "";
                     bool trackChanged = !string.IsNullOrEmpty(newKey) && newKey != _enrichedTrackKey;
+                    long nowUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
                     if (trackChanged)
                     {
                         _enrichedTrackKey = newKey;
+                        _enrichedDurationMs = -1;
+                        _trackWaitStartMs = nowUtcMs;
                         _currentEnrichment = new TrackEnrichmentResult { trackKey = newKey, lyricsStatus = "loading" };
 
-                        string capKey = newKey, capTitle = st.title, capArtist = st.artist, capAlbum = st.album;
-                        long capDur = st.durationMs;
-
-                        Task.Run(async () =>
+                        // If SMTC already flushed the true track duration (>5s), enrich immediately;
+                        // otherwise wait 1 poll (~400ms) for Spotify's real EndTime so we NEVER enrich with previous song's duration!
+                        if (st.durationMs > 5000)
                         {
-                            var enriched = await _meta.EnrichTrackAsync(capKey, capTitle, capArtist, capAlbum, capDur);
-                            if (enriched != null && enriched.trackKey == _enrichedTrackKey)
-                            {
-                                _currentEnrichment = enriched;
-                                RunOnUi(() =>
-                                {
-                                    ApplyEnrichment(_currentState, enriched);
-                                    BroadcastState();
-                                });
-
-                                // Cache remote Apple/iTunes 1080p MV to local SSD at 100% uncontested bandwidth BEFORE starting <video>
-                                // (eliminates 2x simultaneous 20MB download fight, CORS stalls, and network buffering freezes!).
-                                string remoteMv = enriched.musicVideoUrl ?? "";
-                                if (remoteMv.StartsWith("http", StringComparison.OrdinalIgnoreCase)
-                                    && string.IsNullOrEmpty(MetadataService.GetCachedMusicVideoUrlIfReady(capKey)))
-                                {
-                                    string localMv = MetadataService.EnsureMusicVideoCached(capKey, remoteMv, () => _enrichedTrackKey == capKey);
-                                    string resolvedMv = !string.IsNullOrEmpty(localMv) ? localMv : remoteMv;
-                                    if (!string.IsNullOrEmpty(resolvedMv) && _enrichedTrackKey == capKey)
-                                    {
-                                        string payload = JsonUtil.Serialize(new { type = "mvCached", trackKey = capKey, url = resolvedMv });
-                                        RunOnUi(() =>
-                                        {
-                                            if (_currentState != null && _currentState.trackKey == capKey)
-                                                _currentState.musicVideoUrl = resolvedMv;
-                                            _stageForm?.PostJson(payload);
-                                            _wallpaperForm?.PostJson(payload);
-                                        });
-                                    }
-                                }
-                            }
-                        });
+                            LaunchTrackEnrichment(newKey, st.title, st.artist, st.album, st.durationMs, forceRefresh: false);
+                        }
+                    }
+                    else if (!string.IsNullOrEmpty(newKey) && newKey == _enrichedTrackKey)
+                    {
+                        // Deferred launch once true duration arrives (or fallback after 1.1s for duration-less streams),
+                        // OR auto re-enrich if SMTC corrected a stale duration by >8s!
+                        bool pendingInitial = _enrichedDurationMs < 0 && (st.durationMs > 5000 || (nowUtcMs - _trackWaitStartMs) >= 1100);
+                        bool durationCorrected = _enrichedDurationMs >= 0 && st.durationMs > 5000
+                            && (_enrichedDurationMs <= 5000 || Math.Abs(st.durationMs - _enrichedDurationMs) > 8000);
+                        if (pendingInitial || durationCorrected)
+                        {
+                            LaunchTrackEnrichment(newKey, st.title, st.artist, st.album, st.durationMs, forceRefresh: durationCorrected);
+                        }
                     }
 
                     ApplyEnrichment(st, _currentEnrichment);

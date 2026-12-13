@@ -44,6 +44,8 @@ namespace AuraPlay
         private int _preMuteSpotifyVol = 70;
         private long _lastLatencyProbeMs;
         private long _cachedExtraRenderLatencyMs;
+        private string _lastTimelineTrackKey = "";
+        private long _trackSwitchedAtUtcMs;
 
         public bool IsSwitchingTrack => Volatile.Read(ref _autoPlayBusy) != 0;
 
@@ -1249,27 +1251,50 @@ namespace AuraPlay
                 }
 
                 // Read Timeline Properties LAST using a single atomic UtcNow snapshot!
-                // Compensate for Spotify Desktop SMTC decode-ahead audio buffer (~420ms ahead of speaker output!)
-                // so lyrics appear right on the actual vocal onset instead of starting early!
                 var timeline = session.GetTimelineProperties();
                 DateTimeOffset atomicNow = DateTimeOffset.UtcNow;
-                state.updatedAtMs = atomicNow.ToUnixTimeMilliseconds();
+                long nowUtcMs = atomicNow.ToUnixTimeMilliseconds();
+                state.updatedAtMs = nowUtcMs;
+                if (!string.IsNullOrEmpty(state.trackKey) && state.trackKey != _lastTimelineTrackKey)
+                {
+                    _lastTimelineTrackKey = state.trackKey;
+                    _trackSwitchedAtUtcMs = nowUtcMs;
+                }
                 if (timeline != null)
                 {
                     long rawPosMs = Math.Max(0, (long)timeline.Position.TotalMilliseconds);
                     long durMs = Math.Max(0, (long)timeline.EndTime.TotalMilliseconds);
-                    if (state.isPlaying && timeline.LastUpdatedTime.Year > 2000)
+                    long lastUpdUtcMs = timeline.LastUpdatedTime.Year > 2000
+                        ? timeline.LastUpdatedTime.ToUnixTimeMilliseconds()
+                        : 0;
+
+                    // SMTC Track-Switch Race Guard: Spotify Desktop often flushes MediaProperties 150-450ms BEFORE
+                    // TimelineProperties. NEVER leak the previous track's stale Position or EndTime onto the new song!
+                    bool stalePreSwitchTimeline = _trackSwitchedAtUtcMs > 0
+                        && (nowUtcMs - _trackSwitchedAtUtcMs) < 900
+                        && lastUpdUtcMs > 0
+                        && lastUpdUtcMs < (_trackSwitchedAtUtcMs - 450);
+
+                    if (stalePreSwitchTimeline)
                     {
-                        double elapsed = (atomicNow - timeline.LastUpdatedTime).TotalMilliseconds;
-                        if (elapsed > 0 && elapsed < 3600000)
-                            rawPosMs += (long)elapsed;
+                        state.positionMs = 0;
+                        state.durationMs = 0;
                     }
-                    long acousticCompMs = GetAcousticLatencyCompMs(state.sourceId);
-                    if (rawPosMs > 0)
-                        rawPosMs = Math.Max(0, rawPosMs - acousticCompMs);
-                    if (durMs > 0 && rawPosMs > durMs) rawPosMs = durMs;
-                    state.positionMs = rawPosMs;
-                    state.durationMs = durMs;
+                    else
+                    {
+                        if (state.isPlaying && lastUpdUtcMs > 0)
+                        {
+                            double elapsed = (atomicNow - timeline.LastUpdatedTime).TotalMilliseconds;
+                            if (elapsed > 0 && elapsed < 3600000)
+                                rawPosMs += (long)elapsed;
+                        }
+                        long acousticCompMs = GetAcousticLatencyCompMs(state.sourceId);
+                        if (rawPosMs > 0)
+                            rawPosMs = Math.Max(0, rawPosMs - acousticCompMs);
+                        if (durMs > 0 && rawPosMs > durMs) rawPosMs = durMs;
+                        state.positionMs = rawPosMs;
+                        state.durationMs = durMs;
+                    }
                 }
 
                 if (!IsSwitchingTrack)

@@ -14,6 +14,7 @@ namespace AuraPlay
     internal sealed class TrackEnrichmentResult
     {
         public string trackKey { get; set; } = "";
+        public long cachedDurationMs { get; set; }
         public string lyricsStatus { get; set; } = "none";
         public bool wordSynced { get; set; }
         public string lyricsSource { get; set; } = "";
@@ -30,8 +31,10 @@ namespace AuraPlay
     internal sealed class MetadataService
     {
         private static readonly Regex LrcTagRegex = new Regex(@"\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]", RegexOptions.Compiled);
-        private static readonly Regex CleanJunkRegex = new Regex(@"\s*[\(\[](?:feat\.?|ft\.?|slowed|reverb|sped\s*up|nightcore|mashup|official|audio|video|remaster(?:ed)?|club|remix|explicit|live|radio edit|version)[^\)\]]*[\)\]]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-        private static readonly Regex DashSuffixRegex = new Regex(@"\s+-\s+(?:remaster(?:ed)?|slowed|sped\s*up|nightcore|mashup|club|remix|live|single|radio|edit|from\s+).*$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex CleanJunkRegex = new Regex(@"\s*[\(\[](?:feat\.?|ft\.?|slowed|reverb|sped\s*up|speed\s*up|nightcore|daycore|mashup|official|audio|video|remaster(?:ed)?|club|remix|rmx|remake|rework|bootleg|flip|drill|vinahouse|softer|soft|acoustic|unplugged|orchestral|lofi|lo-fi|explicit|live|radio\s*edit|extended|vip|version)[^\)\]]*[\)\]]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex DashSuffixRegex = new Regex(@"\s+-\s+(?:remaster(?:ed)?|slowed|sped\s*up|speed\s*up|nightcore|daycore|mashup|club|remix|rmx|remake|rework|bootleg|flip|drill|vinahouse|softer|soft|acoustic|unplugged|orchestral|lofi|lo-fi|live|single|radio|edit|extended|vip|from\s+).*$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex CleanNoiseOnlyRegex = new Regex(@"\s*[\(\[](?:feat\.?|ft\.?|official\s*(?:audio|video|mv|lyric)?|remaster(?:ed)?|explicit|hd|4k)[^\)\]]*[\)\]]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex TempoVariantRegex = new Regex(@"\b(slowed|sped\s*up|speed\s*up|reverb|nightcore|daycore)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         static MetadataService()
         {
@@ -63,6 +66,12 @@ namespace AuraPlay
             string s = CleanJunkRegex.Replace(title, "");
             s = DashSuffixRegex.Replace(s, "");
             return s.Trim();
+        }
+
+        private static string CleanTitlePreserveArrangement(string title)
+        {
+            if (string.IsNullOrWhiteSpace(title)) return "";
+            return CleanNoiseOnlyRegex.Replace(title, "").Trim();
         }
 
         private static readonly string[] ArtistSeparators = { ",", ";", "\u3001", "/", " & ", " feat.", " ft.", " feat ", " ft ", " x ", " X " };
@@ -143,18 +152,76 @@ namespace AuraPlay
             return set;
         }
 
-        private static readonly string[] VariantTags = { "lofi", "lo-fi", "acoustic", "live", "mashup", "remix", "piano", "instrumental", "karaoke", "cover", "nightcore", "demo" };
+        private static readonly string[][] ArrangementVariantGroups =
+        {
+            new[] { "remix", "rmx", "vinahouse" },
+            new[] { "remake", "rework" },
+            new[] { "bootleg", "flip" },
+            new[] { "club" },
+            new[] { "drill" },
+            new[] { "mashup" },
+            new[] { "lofi", "lo-fi" },
+            new[] { "acoustic", "unplugged" },
+            new[] { "live" },
+            new[] { "piano" },
+            new[] { "softer", "soft" },
+            new[] { "orchestral", "orchestra", "symphonic" },
+            new[] { "vip" },
+            new[] { "extended" },
+            new[] { "cover" },
+            new[] { "demo" },
+            new[] { "interlude", "intro", "outro", "skit" },
+            new[] { "instrumental" },
+            new[] { "karaoke" }
+        };
 
-        private static bool HasMismatchedVariantTag(string candTitle, string expectedTitle)
+        private static readonly string[] TempoVariantTags = { "slowed", "sped up", "speed up", "nightcore", "daycore" };
+
+        private static bool ContainsWordTag(string foldedLower, string tag)
+        {
+            return Regex.IsMatch(foldedLower, @"(?:^|[^a-z0-9])" + Regex.Escape(tag) + @"(?:$|[^a-z0-9])");
+        }
+
+        internal static bool IsArrangementVariantTitle(string title)
+        {
+            string low = FoldDiacritics(title ?? "");
+            foreach (var grp in ArrangementVariantGroups)
+            {
+                foreach (string tag in grp)
+                {
+                    if (ContainsWordTag(low, tag)) return true;
+                }
+            }
+            return false;
+        }
+
+        internal static bool HasMismatchedVariantTag(string candTitle, string expectedTitle, bool allowTempoStretch = false)
         {
             string cLow = FoldDiacritics(candTitle ?? "");
             string eLow = FoldDiacritics(expectedTitle ?? "");
-            foreach (string tag in VariantTags)
+
+            // STRICT SYMMETRIC ARRANGEMENT SHIELD:
+            // - Original songs NEVER match Remix/Live/Acoustic/Drill/Softer/Lo-Fi/Cover uploads!
+            // - Remix/Live/Acoustic/Drill/Softer songs NEVER steal Original song timestamps!
+            foreach (var grp in ArrangementVariantGroups)
             {
-                bool candHas = Regex.IsMatch(cLow, @"(?:^|[^a-z0-9])" + Regex.Escape(tag) + @"(?:$|[^a-z0-9])");
-                if (!candHas) continue;
-                bool expHas = Regex.IsMatch(eLow, @"(?:^|[^a-z0-9])" + Regex.Escape(tag) + @"(?:$|[^a-z0-9])");
-                if (!expHas) return true;
+                bool candHas = false, expHas = false;
+                foreach (string tag in grp)
+                {
+                    if (!candHas && ContainsWordTag(cLow, tag)) candHas = true;
+                    if (!expHas && ContainsWordTag(eLow, tag)) expHas = true;
+                }
+                if (candHas != expHas) return true;
+            }
+
+            if (!allowTempoStretch)
+            {
+                foreach (string tag in TempoVariantTags)
+                {
+                    bool candHas = ContainsWordTag(cLow, tag);
+                    bool expHas = ContainsWordTag(eLow, tag);
+                    if (candHas != expHas) return true;
+                }
             }
             return false;
         }
@@ -176,7 +243,7 @@ namespace AuraPlay
                 foreach (string f in Directory.GetFiles(AppPaths.CacheDir, "meta_*.json"))
                 {
                     string name = Path.GetFileName(f);
-                    if (!name.StartsWith("meta_v13_", StringComparison.OrdinalIgnoreCase))
+                    if (!name.StartsWith("meta_v14_", StringComparison.OrdinalIgnoreCase))
                     {
                         try { File.Delete(f); } catch { }
                     }
@@ -300,10 +367,10 @@ namespace AuraPlay
 
         public TrackEnrichmentResult EnrichTrack(string trackKey, string title, string artist, string album, long durationMs, bool forceRefresh = false)
         {
-            var res = new TrackEnrichmentResult { trackKey = trackKey };
+            var res = new TrackEnrichmentResult { trackKey = trackKey, cachedDurationMs = durationMs };
             if (string.IsNullOrWhiteSpace(title)) return res;
 
-            string cacheFile = Path.Combine(AppPaths.CacheDir, "meta_v13_" + trackKey + ".json");
+            string cacheFile = Path.Combine(AppPaths.CacheDir, "meta_v14_" + trackKey + ".json");
             if (!forceRefresh)
             {
                 try
@@ -313,10 +380,13 @@ namespace AuraPlay
                         var cached = JsonUtil.Deserialize<TrackEnrichmentResult>(File.ReadAllText(cacheFile));
                         if (cached != null)
                         {
+                            // Invalidate if cached with a stale/different track duration (e.g. SMTC race on track switch!)
+                            bool durMismatch = durationMs > 5000 && cached.cachedDurationMs > 5000
+                                && Math.Abs(cached.cachedDurationMs - durationMs) > 8000;
                             // Re-check "none" tracks automatically after 6 hours so newly indexed songs pick up lyrics!
                             bool expiredNone = string.Equals(cached.lyricsStatus, "none", StringComparison.OrdinalIgnoreCase)
                                 && (DateTime.UtcNow - File.GetLastWriteTimeUtc(cacheFile)).TotalHours > 6;
-                            if (!expiredNone) return cached;
+                            if (!durMismatch && !expiredNone) return cached;
                         }
                     }
                 }
@@ -391,7 +461,45 @@ namespace AuraPlay
             // Reject mangled auto-aligned files (e.g. 30s single line or 6s+ commas/pronouns)
             if (absurdLineCount > Math.Max(1, lines.Count / 8)) return false;
             if (totalWords >= 8 && absurdWordCount > Math.Max(2, totalWords / 12)) return false;
+            if (HasGarbledSpacing(lines)) return false;
             return true;
+        }
+
+        /// <summary>
+        /// Rejects broken KRC/YRC uploads where syllables were split with stray spaces mid-word
+        /// (e.g. "Em là ai từ đâ u bướ c đế n nơ i đâ y") so clean lyrics are displayed instead!
+        /// </summary>
+        private static bool HasGarbledSpacing(List<LyricLineDto> lines)
+        {
+            if (lines == null || lines.Count < 4) return false;
+            int totalLatinToks = 0;
+            int straySingleLetters = 0;
+            foreach (var ln in lines)
+            {
+                if (string.IsNullOrWhiteSpace(ln.text)) continue;
+                string[] toks = ln.text.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                foreach (string raw in toks)
+                {
+                    var core = new StringBuilder(raw.Length);
+                    bool hasCjk = false;
+                    foreach (char ch in raw)
+                    {
+                        if (IsCjkChar(ch)) { hasCjk = true; break; }
+                        if (char.IsLetter(ch)) core.Append(ch);
+                    }
+                    if (hasCjk || core.Length == 0) continue;
+                    totalLatinToks++;
+                    if (core.Length == 1)
+                    {
+                        string f = FoldDiacritics(core.ToString());
+                        // Valid standalone 1-letter Latin/Vietnamese words fold to a/i/o/e/u? Keep a/i/o/e allowed;
+                        // bare consonants (b,c,d,g,h,k,l,m,n,p,q,r,s,t,v,x,z) or trailing u/y split off diphthongs are garbled!
+                        if (f.Length == 1 && f[0] != 'a' && f[0] != 'i' && f[0] != 'o' && f[0] != 'e')
+                            straySingleLetters++;
+                    }
+                }
+            }
+            return totalLatinToks >= 24 && straySingleLetters > totalLatinToks * 0.09;
         }
 
         private static bool IsSymbolOnlyLine(string text)
@@ -458,6 +566,9 @@ namespace AuraPlay
                 long candFirst = candLines[0].timeMs;
                 long candLast = candLines[candLines.Count - 1].timeMs;
                 string src = cand.Item5 ?? "";
+
+                // Physical Duration Bound: reject any word-sync file whose lyrics keep starting past Spotify's track end!
+                if (durationMs > 30000 && candLast > durationMs + 3500) continue;
 
                 int score = src == "ttml" ? 45 : src == "yrc" ? 32 : 24;
 
@@ -771,12 +882,29 @@ namespace AuraPlay
             return sorted[sorted.Count / 2];
         }
 
+        private static bool IsPhysicallyCorruptedSingleRow(LrclibCandidate c, long durationMs)
+        {
+            if (c == null || durationMs <= 30000) return false;
+            long endMs = Math.Max(c.lastMs, c.lastEndMs);
+            // 1. Extreme YouTube MV overshoot (>6s past end of Spotify audio!)
+            if (c.lastMs > durationMs + 6000) return true;
+            // 2. Extreme truncated original pasted onto an extended Remix (e.g. 4:24 pasted onto 7:26!)
+            if (durationMs >= 150000)
+            {
+                double cov = (double)endMs / durationMs;
+                long missingTailMs = durationMs - endMs;
+                if (cov < 0.62 && missingTailMs > 105000) return true;
+            }
+            return false;
+        }
+
         /// <summary>
-        /// Multi-Source Timeline Consensus Engine:
+        /// Multi-Source Timeline Consensus Engine (Universal for ALL tracks & variants):
         /// Merges LRCLIB /api/get + ALL valid /api/search rows, clusters them by (firstMs, lastMs),
-        /// and cross-votes each cluster against AMLL TTML / NetEase YRC / Kugou KRC (5-gate full-song match)
-        /// + duration closeness + end-coverage guard. Guarantees a single corrupted / wrong-version LRCLIB upload
-        /// (e.g. a 4:31 version pasted onto a 5:31 track) NEVER overrides the true majority/cross-provider timeline!
+        /// enforces Physical Duration Overshoot & Tail-Truncation Shields, and cross-votes each cluster
+        /// against AMLL TTML / NetEase YRC / Kugou KRC (5-gate full-song match).
+        /// Guarantees YouTube-MV overshoots (Lạc Trôi 4:05 on 3:53, Hãy Trao Cho Anh 4:11 on 4:05)
+        /// and truncated original pastes (4:24 pasted onto 7:26 Remix) NEVER win!
         /// </summary>
         private static LrclibCandidate SelectConsensusLrclibReference(
             List<LrclibCandidate> candidates,
@@ -786,7 +914,8 @@ namespace AuraPlay
             if (candidates == null) return null;
             var synced = candidates.Where(c => c != null && c.status == "synced" && c.realLineCount >= 4).ToList();
             if (synced.Count == 0) return null;
-            if (synced.Count == 1) return synced[0];
+            if (synced.Count == 1)
+                return IsPhysicallyCorruptedSingleRow(synced[0], durationMs) ? null : synced[0];
 
             double expectedSec = durationMs > 5000 ? durationMs / 1000.0 : 0;
 
@@ -814,18 +943,19 @@ namespace AuraPlay
                 else clusters.Add(new List<LrclibCandidate> { c });
             }
 
-            // Compute best coverage among exact-duration clusters so truncated wrong-version pastes are penalized
+            // Compute best physically-valid coverage among exact-duration clusters so truncated wrong-version pastes are penalized
             double maxExactCoverage = 0;
             if (durationMs > 90000)
             {
                 foreach (var cl in clusters)
                 {
                     double minDiff = expectedSec > 15 ? cl.Min(x => x.durationSec > 15 ? Math.Abs(x.durationSec - expectedSec) : 99.0) : 0;
-                    if (expectedSec <= 15 || minDiff <= 5.0)
+                    long medLast = ComputeMedian(cl.Select(x => x.lastMs).ToList());
+                    long medEnd = ComputeMedian(cl.Select(x => Math.Max(x.lastMs, x.lastEndMs)).ToList());
+                    if ((expectedSec <= 15 || minDiff <= 5.0) && medLast <= durationMs + 3000)
                     {
-                        long medEnd = ComputeMedian(cl.Select(x => Math.Max(x.lastMs, x.lastEndMs)).ToList());
                         double cov = (double)medEnd / durationMs;
-                        if (cov > maxExactCoverage) maxExactCoverage = cov;
+                        if (cov <= 1.05 && cov > maxExactCoverage) maxExactCoverage = cov;
                     }
                 }
             }
@@ -844,8 +974,8 @@ namespace AuraPlay
                     .OrderBy(x => Math.Abs(x.firstMs - medFirst) + Math.Abs(x.lastMs - medLast) / 2)
                     .First();
 
-                // 1. LRCLIB majority votes
-                int score = cl.Count * 32;
+                // 1. LRCLIB majority votes (capped slightly so 2 corrupted MV clones can't overwhelm physical bounds)
+                int score = Math.Min(cl.Count, 5) * 32;
 
                 // 2. Exact duration closeness
                 double bestDurDiff = expectedSec > 15 ? cl.Min(x => x.durationSec > 15 ? Math.Abs(x.durationSec - expectedSec) : 20.0) : 0;
@@ -856,7 +986,28 @@ namespace AuraPlay
                     else if (bestDurDiff > 9.0) score -= 18;
                 }
 
-                // 3. Cross-Provider Full-Song Agreement (each distinct agreeing TTML/YRC/KRC provider = +55!)
+                // 3. Physical Duration Overshoot Shield (kills YouTube MV timelines running past Spotify's song end!)
+                if (durationMs > 30000)
+                {
+                    if (medLast > durationMs + 3000) score -= 160;
+                    else if (medEnd > durationMs + 5000) score -= 120;
+                }
+
+                // 4. Physical Tail-Truncation Shield (kills 4:24 original pasted onto 7:26 remix!)
+                if (durationMs >= 150000)
+                {
+                    double cov = (double)medEnd / durationMs;
+                    long missingTailMs = durationMs - medEnd;
+                    if (cov < 0.66 && missingTailMs > 90000) score -= 130;
+                    else if (maxExactCoverage >= 0.86 && cov < 0.80) score -= 50;
+                }
+                else if (durationMs > 90000 && maxExactCoverage >= 0.86)
+                {
+                    double cov = (double)medEnd / durationMs;
+                    if (cov < 0.80) score -= 45;
+                }
+
+                // 5. Cross-Provider Full-Song Agreement (each distinct agreeing TTML/YRC/KRC provider = +55!)
                 if (wordCands != null && wordCands.Count > 0)
                 {
                     var agreeingProviders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -872,13 +1023,6 @@ namespace AuraPlay
                     score += agreeingProviders.Count * 55;
                 }
 
-                // 4. Truncated/Wrong-Version Paste Penalty (e.g. 4:31 lyrics pasted onto 5:31 track)
-                if (durationMs > 90000 && maxExactCoverage >= 0.86)
-                {
-                    double cov = (double)medEnd / durationMs;
-                    if (cov < 0.80) score -= 45;
-                }
-
                 if (score > winningScore)
                 {
                     winningScore = score;
@@ -886,17 +1030,22 @@ namespace AuraPlay
                 }
             }
 
-            if (winningCluster == null || winningCluster.Count == 0) return synced[0];
+            if (winningCluster == null || winningCluster.Count == 0) return null;
 
             long winMedFirst = ComputeMedian(winningCluster.Select(x => x.firstMs).ToList());
             long winMedLast = ComputeMedian(winningCluster.Select(x => x.lastMs).ToList());
 
-            // Within the winning cluster, pick the entry closest to the cluster median timeline & exact duration
-            return winningCluster
+            var winner = winningCluster
                 .OrderBy(x => (expectedSec > 15 && x.durationSec > 15 && Math.Abs(x.durationSec - expectedSec) <= 2.5) ? 0 : 1)
                 .ThenBy(x => Math.Abs(x.firstMs - winMedFirst) + Math.Abs(x.lastMs - winMedLast) / 2)
                 .ThenBy(x => (x.fromExactGet && Math.Abs(x.firstMs - winMedFirst) <= 400) ? 0 : 1)
                 .First();
+
+            // Final safeguard: if even the highest-scoring cluster is physically impossible, reject instead of playing wrong sync!
+            if (winningScore < -40 && IsPhysicallyCorruptedSingleRow(winner, durationMs))
+                return null;
+
+            return winner;
         }
 
         /// <summary>
@@ -981,8 +1130,15 @@ namespace AuraPlay
             }
 
             string cleanTitle = CleanTitle(title);
+            string variantTitle = CleanTitlePreserveArrangement(title);
             string primaryArtist = CleanArtist(artist);
-            bool isSlowedOrRemix = Regex.IsMatch(title ?? "", @"\b(slowed|sped\s*up|reverb|nightcore|remix|club)\b", RegexOptions.IgnoreCase);
+            bool isArrangementVariant = IsArrangementVariantTitle(title);
+            // ONLY linear speed-change versions (Slowed / Sped Up / Nightcore / Reverb) may tempo-stretch original lyrics!
+            // Different arrangements (Remix / Club / Drill / Live / Acoustic / Softer / Mashup) MUST NEVER steal original timestamps!
+            bool isTempoVariant = !isArrangementVariant && TempoVariantRegex.IsMatch(title ?? "");
+            string queryTitle = isArrangementVariant ? variantTitle : cleanTitle;
+            string expectedTitleForExact = isArrangementVariant ? variantTitle : (isTempoVariant ? title : cleanTitle);
+
             Tuple<string, List<LyricLineDto>, string> plainFallback = null;
             bool sawInstrumental = false;
 
@@ -990,10 +1146,11 @@ namespace AuraPlay
             // Launching NCM and Kugou as separate tasks guarantees a slow provider NEVER blocks an already-finished winner!
             Task<List<Tuple<string, List<LyricLineDto>, string, bool, string>>> ncmWordTask = null;
             Task<List<Tuple<string, List<LyricLineDto>, string, bool, string>>> kugouWordTask = null;
-            if (!string.IsNullOrWhiteSpace(cleanTitle) && !string.IsNullOrWhiteSpace(primaryArtist))
+            if (!string.IsNullOrWhiteSpace(queryTitle) && !string.IsNullOrWhiteSpace(primaryArtist))
             {
-                ncmWordTask = Task.Run(() => TryNetEaseWordCandidates(cleanTitle, primaryArtist, durationMs, isSlowedOrRemix));
-                kugouWordTask = Task.Run(() => TryKugouKrcCandidates(cleanTitle, primaryArtist, durationMs, isSlowedOrRemix));
+                string wordExpected = isArrangementVariant ? variantTitle : cleanTitle;
+                ncmWordTask = Task.Run(() => TryNetEaseWordCandidates(queryTitle, wordExpected, primaryArtist, durationMs, isTempoVariant));
+                kugouWordTask = Task.Run(() => TryKugouKrcCandidates(queryTitle, wordExpected, primaryArtist, durationMs, isTempoVariant));
             }
 
             Func<int, List<Tuple<string, List<LyricLineDto>, string, bool, string>>> collectWordCandidates = (waitMs) =>
@@ -1026,14 +1183,21 @@ namespace AuraPlay
                 return Tuple.Create(lineRes.Item1, lineRes.Item2, lineRes.Item3, enhWord, srcName);
             };
 
-            if (!isSlowedOrRemix)
+            // === STAGE 1 (UNIVERSAL FOR ALL TRACKS — Standard, Remix, Acoustic, Live, Softer, Slowed!):
+            //     MULTI-SOURCE TIMELINE CONSENSUS (LRCLIB /api/get + /api/search + AMLL/NetEase/Kugou) ===
+            // NEVER blindly trust a single /api/get row — vote across all agreeing rows, reject YouTube MV overshoots
+            // and truncated original pastes (like 4:24 pasted onto 7:26 Remix)!
             {
-                // === STANDARD TRACKS: MULTI-SOURCE TIMELINE CONSENSUS ===
-                // Run LRCLIB /api/get + LRCLIB /api/search IN PARALLEL alongside AMLL/NetEase/Kugou!
-                // Never blindly trust a single /api/get row — vote across all agreeing rows & external providers!
                 var getTask = Task.Run(() => TryLrclibGetRaw(title, primaryArtist, album, durationMs, scaleToMs: 0));
                 Task<List<LrclibCandidate>> searchTask = !string.IsNullOrWhiteSpace(primaryArtist)
-                    ? Task.Run(() => TryLrclibSearchCandidates(cleanTitle + " " + primaryArtist, cleanTitle, primaryArtist, durationMs, requireArtist: true, allowStretch: false, keepRawTitle: false))
+                    ? Task.Run(() => TryLrclibSearchCandidates(
+                        queryTitle + " " + primaryArtist,
+                        expectedTitleForExact,
+                        primaryArtist,
+                        durationMs,
+                        requireArtist: true,
+                        allowStretch: false,
+                        keepRawTitle: isTempoVariant))
                     : null;
 
                 var lrcTasks = new List<Task> { getTask };
@@ -1060,10 +1224,10 @@ namespace AuraPlay
                     foreach (var sc in searchTask.Result) addCand(sc);
                 }
 
-                // Secondary fallback: cleaned title exact /api/get when raw title had junk tags like (Official Audio)
-                if (allLrclib.Count == 0 && !string.Equals(cleanTitle, title, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(cleanTitle))
+                // Secondary exact /api/get when raw title had noise tags like "(Official Audio)" (NEVER strips Remix/Drill/Acoustic!)
+                if (allLrclib.Count == 0 && !isTempoVariant && !string.Equals(queryTitle, title, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(queryTitle))
                 {
-                    addCand(TryLrclibGetRaw(cleanTitle, primaryArtist, "", durationMs, scaleToMs: 0));
+                    addCand(TryLrclibGetRaw(queryTitle, primaryArtist, "", durationMs, scaleToMs: 0));
                 }
 
                 if (allLrclib.Count > 0)
@@ -1077,7 +1241,6 @@ namespace AuraPlay
                             var validated = SelectBestValidatedWordSync(wordCands, consensusRef.lines, durationMs, alignToRef: true);
                             if (validated != null) return validated;
 
-                            // If LRCLIB only had 1 unconfirmed row that disagreed with word-sync, check 2-provider consensus / truncation shield
                             if (allLrclib.Count == 1)
                             {
                                 var crossWin = FindCrossProviderWordConsensus(wordCands, consensusRef, durationMs);
@@ -1087,53 +1250,35 @@ namespace AuraPlay
                         bool enhWord = HasRealWordTimestamps(consensusRef.lines);
                         return Tuple.Create("synced", consensusRef.lines, consensusRef.plain, enhWord, "lrclib");
                     }
+                    else if (wordCands.Count > 0 && allLrclib.Count == 1)
+                    {
+                        // Single LRCLIB row was physically corrupted -> see if word-sync providers have a clean full-song match!
+                        var crossWin = FindCrossProviderWordConsensus(wordCands, allLrclib[0], durationMs);
+                        if (crossWin != null) return crossWin;
+                    }
                 }
             }
-            else
+
+            // === STAGE 2 (STRICTLY TEMPO VARIANTS ONLY: Slowed / Sped Up / Nightcore / Reverb):
+            //     MODE-DURATION CLUSTER TEMPO SCALING FROM ORIGINAL RECORDING ===
+            if (isTempoVariant && !string.IsNullOrWhiteSpace(primaryArtist))
             {
-                // === SLOWED / SPED-UP / REMIX TRACKS: EXACT-SLOWED + MODE-DURATION TEMPO SCALING ===
-                // 1. Exact LRCLIB get
-                var exact = TryLrclibGet(title, primaryArtist, album, durationMs, scaleToMs: 0);
-                if (exact != null)
+                var searched = TryLrclibSearch(cleanTitle + " " + primaryArtist, cleanTitle, primaryArtist, durationMs, requireArtist: true, allowStretch: true, keepRawTitle: false);
+                if (searched != null)
                 {
-                    if (exact.Item1 == "synced") return finalizeLineOrWord(exact, "lrclib");
-                    if (exact.Item1 == "plain" && plainFallback == null) plainFallback = exact;
-                    if (exact.Item1 == "instrumental") sawInstrumental = true;
+                    if (searched.Item1 == "synced") return finalizeLineOrWord(searched, "lrclib");
+                    if (searched.Item1 == "plain" && plainFallback == null) plainFallback = searched;
+                    if (searched.Item1 == "instrumental") sawInstrumental = true;
                 }
 
-                // 2. Search LRCLIB for the EXACT unstripped version first (in case someone uploaded exact Slowed timestamps!)
-                if (!string.IsNullOrWhiteSpace(primaryArtist))
-                {
-                    var exactSlowed = TryLrclibSearch(title + " " + primaryArtist, title, primaryArtist, durationMs, requireArtist: true, allowStretch: false, keepRawTitle: true);
-                    if (exactSlowed != null)
-                    {
-                        if (exactSlowed.Item1 == "synced") return finalizeLineOrWord(exactSlowed, "lrclib");
-                        if (exactSlowed.Item1 == "plain" && plainFallback == null) plainFallback = exactSlowed;
-                        if (exactSlowed.Item1 == "instrumental") sawInstrumental = true;
-                    }
-                }
-
-                // 3. Strict LRCLIB search with mode-duration cluster scaling
-                if (!string.IsNullOrWhiteSpace(primaryArtist))
-                {
-                    var searched = TryLrclibSearch(cleanTitle + " " + primaryArtist, cleanTitle, primaryArtist, durationMs, requireArtist: true, allowStretch: true, keepRawTitle: false);
-                    if (searched != null)
-                    {
-                        if (searched.Item1 == "synced") return finalizeLineOrWord(searched, "lrclib");
-                        if (searched.Item1 == "plain" && plainFallback == null) plainFallback = searched;
-                        if (searched.Item1 == "instrumental") sawInstrumental = true;
-                    }
-                }
-
-                // 4. Cleaned title + SAME artist LRCLIB get as secondary fallback
                 if (!string.Equals(cleanTitle, title, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(cleanTitle))
                 {
-                    exact = TryLrclibGet(cleanTitle, primaryArtist, "", 0, scaleToMs: durationMs);
-                    if (exact != null)
+                    var scaledExact = TryLrclibGet(cleanTitle, primaryArtist, "", 0, scaleToMs: durationMs);
+                    if (scaledExact != null)
                     {
-                        if (exact.Item1 == "synced") return finalizeLineOrWord(exact, "lrclib");
-                        if (exact.Item1 == "plain" && plainFallback == null) plainFallback = exact;
-                        if (exact.Item1 == "instrumental") sawInstrumental = true;
+                        if (scaledExact.Item1 == "synced") return finalizeLineOrWord(scaledExact, "lrclib");
+                        if (scaledExact.Item1 == "plain" && plainFallback == null) plainFallback = scaledExact;
+                        if (scaledExact.Item1 == "instrumental") sawInstrumental = true;
                     }
                 }
             }
@@ -1152,8 +1297,8 @@ namespace AuraPlay
             // 5. Karalyr open synced lyrics mirror (LRCLIB-compatible schema)
             if (!string.IsNullOrWhiteSpace(primaryArtist))
             {
-                var karalyr = TryLrclibSearch(cleanTitle + " " + primaryArtist, cleanTitle, primaryArtist, durationMs,
-                    requireArtist: true, allowStretch: isSlowedOrRemix, keepRawTitle: false, baseUrl: "https://www.karalyr.com");
+                var karalyr = TryLrclibSearch(queryTitle + " " + primaryArtist, expectedTitleForExact, primaryArtist, durationMs,
+                    requireArtist: true, allowStretch: isTempoVariant, keepRawTitle: false, baseUrl: "https://www.karalyr.com");
                 if (karalyr != null)
                 {
                     if (karalyr.Item1 == "synced") return Tuple.Create(karalyr.Item1, karalyr.Item2, karalyr.Item3, HasRealWordTimestamps(karalyr.Item2), "karalyr");
@@ -1162,10 +1307,10 @@ namespace AuraPlay
                 }
             }
 
-            // 6. NetEase Cloud Music public synced LRC fallback (huge indie / Asian / V-pop / electronic catalog!)
+            // 6. NetEase Cloud Music public synced LRC fallback (strict symmetric variant & duration gate!)
             if (!string.IsNullOrWhiteSpace(primaryArtist))
             {
-                var ne = TryNetEaseLyrics(cleanTitle, primaryArtist, durationMs, isSlowedOrRemix);
+                var ne = TryNetEaseLyrics(queryTitle, isArrangementVariant ? variantTitle : cleanTitle, primaryArtist, durationMs, isTempoVariant);
                 if (ne != null)
                 {
                     if (ne.Item1 == "synced") return Tuple.Create(ne.Item1, ne.Item2, ne.Item3, HasRealWordTimestamps(ne.Item2), "netease");
@@ -1174,10 +1319,10 @@ namespace AuraPlay
                 }
             }
 
-            // 7. QQ Music public synced LRC fallback (strict Artist + Title + Duration gate!)
+            // 7. QQ Music public synced LRC fallback (strict Artist + Title + Variant + Duration gate!)
             if (!string.IsNullOrWhiteSpace(primaryArtist))
             {
-                var qq = TryQqMusicLyrics(cleanTitle, primaryArtist, durationMs, isSlowedOrRemix);
+                var qq = TryQqMusicLyrics(queryTitle, isArrangementVariant ? variantTitle : cleanTitle, primaryArtist, durationMs, isTempoVariant);
                 if (qq != null)
                 {
                     if (qq.Item1 == "synced") return Tuple.Create(qq.Item1, qq.Item2, qq.Item3, HasRealWordTimestamps(qq.Item2), "qq");
@@ -1207,11 +1352,15 @@ namespace AuraPlay
                 var dict = JsonUtil.DeserializeDict(json);
                 if (dict == null || dict.ContainsKey("statusCode")) return null;
 
-                // Double-check returned artist, title & variant tag match!
+                // Double-check returned artist, title & symmetric arrangement-variant parity!
                 string retTitle = dict.ContainsKey("trackName") ? Convert.ToString(dict["trackName"]) : "";
                 string retArtist = dict.ContainsKey("artistName") ? Convert.ToString(dict["artistName"]) : "";
-                if (scaleToMs == 0 && HasMismatchedVariantTag(retTitle, title)) return null;
-                if (Norm(retTitle) != Norm(title) && TokenOverlap(retTitle, title) < 0.65) return null;
+                if (HasMismatchedVariantTag(retTitle, title, allowTempoStretch: scaleToMs > 0)) return null;
+                string retCore = CleanTitle(retTitle);
+                string expCore = CleanTitle(title);
+                bool titleOk = Norm(retTitle) == Norm(title) || Norm(retCore) == Norm(expCore)
+                    || TokenOverlap(retCore, expCore) >= 0.65 || TokenOverlap(retTitle, title) >= 0.65;
+                if (!titleOk) return null;
                 if (!ArtistListMatches(retArtist, artist)) return null;
 
                 var parsed = ParseLrclibEntry(dict, scaleToMs);
@@ -1245,7 +1394,8 @@ namespace AuraPlay
                 var arr = JsonUtil.Deserialize<List<Dictionary<string, object>>>(json);
                 if (arr == null || arr.Count == 0) return results;
 
-                string nt = Norm(expectedTitle);
+                string expCore = keepRawTitle ? expectedTitle : CleanTitle(expectedTitle);
+                string nt = Norm(expCore);
                 string na = Norm(expectedArtist);
                 double expectedSec = durationMs > 5000 ? durationMs / 1000.0 : 0;
 
@@ -1263,12 +1413,12 @@ namespace AuraPlay
                     if (sep > 0 && !string.IsNullOrEmpty(na) && Norm(rawTitle.Substring(0, sep)).Contains(na))
                         strippedTitle = rawTitle.Substring(sep + 3).Trim();
 
-                    if (!allowStretch && HasMismatchedVariantTag(strippedTitle, expectedTitle)) continue;
+                    if (HasMismatchedVariantTag(strippedTitle, expectedTitle, allowTempoStretch: allowStretch)) continue;
 
                     string cmpTitle = keepRawTitle ? strippedTitle : CleanTitle(strippedTitle);
                     string it = Norm(cmpTitle);
-                    bool titleExact = !string.IsNullOrEmpty(nt) && (it == nt || Norm(strippedTitle) == nt);
-                    double titleOverlap = TokenOverlap(cmpTitle, expectedTitle);
+                    bool titleExact = !string.IsNullOrEmpty(nt) && (it == nt || Norm(strippedTitle) == Norm(expectedTitle));
+                    double titleOverlap = TokenOverlap(cmpTitle, expCore);
                     bool titleGood = titleExact || titleOverlap >= (keepRawTitle ? 0.85 : 0.72);
                     if (!titleGood) continue;
                     if (!requireArtist && !titleExact) continue;
@@ -1327,7 +1477,8 @@ namespace AuraPlay
                 var arr = JsonUtil.Deserialize<List<Dictionary<string, object>>>(json);
                 if (arr == null || arr.Count == 0) return null;
 
-                string nt = Norm(expectedTitle);
+                string expCore = keepRawTitle ? expectedTitle : CleanTitle(expectedTitle);
+                string nt = Norm(expCore);
                 string na = Norm(expectedArtist);
                 double expectedSec = durationMs > 5000 ? durationMs / 1000.0 : 0;
 
@@ -1353,15 +1504,15 @@ namespace AuraPlay
                         strippedTitle = rawTitle.Substring(sep + 3).Trim();
                     }
 
-                    if (!allowStretch && HasMismatchedVariantTag(strippedTitle, expectedTitle)) continue;
+                    if (HasMismatchedVariantTag(strippedTitle, expectedTitle, allowTempoStretch: allowStretch)) continue;
 
                     string cmpTitle = keepRawTitle ? strippedTitle : CleanTitle(strippedTitle);
                     string it = Norm(cmpTitle);
                     string ia = Norm(CleanArtist(rawArtist));
 
                     // Strict Title gate
-                    bool titleExact = !string.IsNullOrEmpty(nt) && (it == nt || Norm(strippedTitle) == nt);
-                    double titleOverlap = TokenOverlap(cmpTitle, expectedTitle);
+                    bool titleExact = !string.IsNullOrEmpty(nt) && (it == nt || Norm(strippedTitle) == Norm(expectedTitle));
+                    double titleOverlap = TokenOverlap(cmpTitle, expCore);
                     bool titleGood = titleExact || titleOverlap >= (keepRawTitle ? 0.85 : 0.72);
                     if (!titleGood) continue;
                     if (!requireArtist && !titleExact) continue;
@@ -1506,6 +1657,13 @@ namespace AuraPlay
                         }
 
                         double ratio = targetSec / baseSec;
+                        // NEVER return unscaled timestamps when tempo ratio is out of realistic Slowed/Sped-Up range!
+                        if (ratio < 0.70 || ratio > 1.45)
+                        {
+                            return !string.IsNullOrWhiteSpace(plain)
+                                ? Tuple.Create("plain", new List<LyricLineDto>(), plain.Trim())
+                                : null;
+                        }
                         ScaleLyricsTiming(lines, ratio);
                     }
                     return Tuple.Create("synced", lines, plain ?? "");
@@ -1525,12 +1683,15 @@ namespace AuraPlay
         private static readonly Regex EnhancedWordTagRegex = new Regex(@"<(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?>([^<]*)", RegexOptions.Compiled);
         private static readonly Regex CreditLineRegex = new Regex(@"^(?:作词|作曲|编曲|制作人|录音|混音|母带|监制|词|曲|和声|吉他|贝斯|鼓|弦乐|Lyrics\s*by|Written\s*by|Composed\s*by|Produced\s*by|Arranged\s*by|Music\s*by|Vocal|Producer|Sáng\s*tác|Trình\s*bày|Hòa\s*âm)\s*[:：]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex TitleArtistStubRegex = new Regex(@"^(?:[^-—]{1,48}\s*[-—]\s*[^-—]{1,48}|.{1,64}\s+[-—]\s+.{1,64})$", RegexOptions.Compiled);
+        private static readonly Regex SpeakerLabelOnlyRegex = new Regex(@"^[^:：]{1,42}\s*[:：]\s*$", RegexOptions.Compiled);
 
         private static bool IsCreditOrHeaderLine(string text, long timeMs, long lineDur, bool isLeading)
         {
             if (string.IsNullOrWhiteSpace(text)) return true;
-            if (timeMs <= 30000 && CreditLineRegex.IsMatch(text)) return true;
-            if (isLeading && timeMs <= 6000 && (lineDur <= 250 || TitleArtistStubRegex.IsMatch(text))) return true;
+            string t = text.Trim();
+            if (timeMs <= 30000 && CreditLineRegex.IsMatch(t)) return true;
+            if (SpeakerLabelOnlyRegex.IsMatch(t)) return true;
+            if (isLeading && timeMs <= 6000 && (lineDur <= 250 || TitleArtistStubRegex.IsMatch(t))) return true;
             return false;
         }
 
@@ -1970,12 +2131,12 @@ namespace AuraPlay
             return lines;
         }
 
-        private List<Tuple<string, List<LyricLineDto>, string, bool, string>> TryKugouKrcCandidates(string cleanTitle, string primaryArtist, long durationMs, bool allowStretch)
+        private List<Tuple<string, List<LyricLineDto>, string, bool, string>> TryKugouKrcCandidates(string queryTitle, string expectedTitle, string primaryArtist, long durationMs, bool allowStretch)
         {
             var outList = new List<Tuple<string, List<LyricLineDto>, string, bool, string>>();
             try
             {
-                string q = Uri.EscapeDataString((cleanTitle + " " + primaryArtist).Trim());
+                string q = Uri.EscapeDataString((queryTitle + " " + primaryArtist).Trim());
                 string searchJson = HttpGet("http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=" + q + "&page=1&pagesize=6", 3200);
                 var root = JsonUtil.DeserializeDict(searchJson);
                 var data = root != null && root.ContainsKey("data") ? root["data"] as Dictionary<string, object> : null;
@@ -1995,7 +2156,7 @@ namespace AuraPlay
                     string hash = s.ContainsKey("hash") ? Convert.ToString(s["hash"]) : "";
                     if (string.IsNullOrEmpty(hash)) continue;
 
-                    if (!IsStrictProviderMatch(sTitle, sArtist, cleanTitle, primaryArtist, sDurSec, expectedSec, allowStretch))
+                    if (!IsStrictProviderMatch(sTitle, sArtist, expectedTitle, primaryArtist, sDurSec, expectedSec, allowStretch))
                         continue;
 
                     double diff = expectedSec > 0 && sDurSec > 0 ? Math.Abs(sDurSec - expectedSec) : 0;
@@ -2076,12 +2237,12 @@ namespace AuraPlay
             return outList;
         }
 
-        private List<Tuple<string, List<LyricLineDto>, string, bool, string>> TryNetEaseWordCandidates(string cleanTitle, string primaryArtist, long durationMs, bool allowStretch)
+        private List<Tuple<string, List<LyricLineDto>, string, bool, string>> TryNetEaseWordCandidates(string queryTitle, string expectedTitle, string primaryArtist, long durationMs, bool allowStretch)
         {
             var ncmList = new List<Tuple<string, List<LyricLineDto>, string, bool, string>>();
             try
             {
-                string q = Uri.EscapeDataString((cleanTitle + " " + primaryArtist).Trim());
+                string q = Uri.EscapeDataString((queryTitle + " " + primaryArtist).Trim());
                 string json = HttpGet("https://music.163.com/api/search/get?s=" + q + "&type=1&limit=8", 2800, "https://music.163.com/");
                 var root = JsonUtil.DeserializeDict(json);
                 var result = root != null && root.ContainsKey("result") ? root["result"] as Dictionary<string, object> : null;
@@ -2110,7 +2271,7 @@ namespace AuraPlay
                         sArtist = string.Join(", ", names);
                     }
 
-                    if (!IsStrictProviderMatch(sTitle, sArtist, cleanTitle, primaryArtist, sDurSec, expectedSec, allowStretch))
+                    if (!IsStrictProviderMatch(sTitle, sArtist, expectedTitle, primaryArtist, sDurSec, expectedSec, allowStretch))
                         continue;
 
                     string sid = s.ContainsKey("id") ? Convert.ToString(s["id"]) : "";
@@ -2183,15 +2344,16 @@ namespace AuraPlay
 
         private static bool IsStrictProviderMatch(string candTitle, string candArtist, string expectedTitle, string expectedArtist, double candSec, double expectedSec, bool allowStretch)
         {
-            string nt = Norm(expectedTitle);
+            string expCore = CleanTitle(expectedTitle);
+            string nt = Norm(expCore);
             string na = Norm(expectedArtist);
             if (string.IsNullOrEmpty(nt) || string.IsNullOrEmpty(na)) return false;
 
-            if (!allowStretch && HasMismatchedVariantTag(candTitle, expectedTitle)) return false;
+            if (HasMismatchedVariantTag(candTitle, expectedTitle, allowTempoStretch: allowStretch)) return false;
 
             string ct = CleanTitle(candTitle);
             string it = Norm(ct);
-            bool titleOk = it == nt || Norm(candTitle) == nt || TokenOverlap(ct, expectedTitle) >= 0.78;
+            bool titleOk = it == nt || Norm(candTitle) == Norm(expectedTitle) || TokenOverlap(ct, expCore) >= 0.78;
             if (!titleOk) return false;
 
             if (!ArtistListMatches(candArtist, expectedArtist)) return false;
@@ -2224,13 +2386,13 @@ namespace AuraPlay
             var lines = ParseLrc(decoded);
             if (lines.Count == 0) return null;
 
-            // Strip leading producer/composer credit lines (NetEase/QQ often put 3-5 metadata lines at 00:00)
+            // Strip leading producer/composer credit lines & standalone speaker headers
             var cleaned = new List<LyricLineDto>();
             foreach (var ln in lines)
             {
                 string tx = (ln.text ?? "").Trim();
                 if (string.IsNullOrEmpty(tx)) continue;
-                if (ln.timeMs <= 5000 && CreditLineRegex.IsMatch(tx))
+                if (IsCreditOrHeaderLine(tx, ln.timeMs, ln.endMs > ln.timeMs ? (ln.endMs - ln.timeMs) : 500, cleaned.Count == 0))
                     continue;
                 cleaned.Add(ln);
             }
@@ -2238,18 +2400,30 @@ namespace AuraPlay
 
             if (allowStretch && targetDurationMs > 15000 && candSec > 15)
             {
-                ScaleLyricsTiming(cleaned, (targetDurationMs / 1000.0) / candSec);
+                double ratio = (targetDurationMs / 1000.0) / candSec;
+                if (ratio < 0.70 || ratio > 1.45) return null;
+                ScaleLyricsTiming(cleaned, ratio);
+            }
+
+            // Physical duration overshoot & extreme truncation guard on external LRC fallback too!
+            if (targetDurationMs > 30000)
+            {
+                long lastStart = cleaned[cleaned.Count - 1].timeMs;
+                long lastEnd = Math.Max(lastStart, cleaned[cleaned.Count - 1].endMs);
+                if (lastStart > targetDurationMs + 5000) return null;
+                if (targetDurationMs >= 150000 && ((double)lastEnd / targetDurationMs) < 0.62 && (targetDurationMs - lastEnd) > 105000)
+                    return null;
             }
 
             string plain = string.Join("\n", cleaned.Select(l => l.text));
             return Tuple.Create("synced", cleaned, plain);
         }
 
-        private Tuple<string, List<LyricLineDto>, string> TryNetEaseLyrics(string cleanTitle, string primaryArtist, long durationMs, bool allowStretch)
+        private Tuple<string, List<LyricLineDto>, string> TryNetEaseLyrics(string queryTitle, string expectedTitle, string primaryArtist, long durationMs, bool allowStretch)
         {
             try
             {
-                string q = Uri.EscapeDataString((cleanTitle + " " + primaryArtist).Trim());
+                string q = Uri.EscapeDataString((queryTitle + " " + primaryArtist).Trim());
                 string json = HttpGet("https://music.163.com/api/search/get?s=" + q + "&type=1&limit=6", 4200, "https://music.163.com/");
                 var root = JsonUtil.DeserializeDict(json);
                 var result = root != null && root.ContainsKey("result") ? root["result"] as Dictionary<string, object> : null;
@@ -2276,7 +2450,7 @@ namespace AuraPlay
                         sArtist = string.Join(", ", names);
                     }
 
-                    if (!IsStrictProviderMatch(sTitle, sArtist, cleanTitle, primaryArtist, sDurSec, expectedSec, allowStretch))
+                    if (!IsStrictProviderMatch(sTitle, sArtist, expectedTitle, primaryArtist, sDurSec, expectedSec, allowStretch))
                         continue;
 
                     string sid = s.ContainsKey("id") ? Convert.ToString(s["id"]) : "";
@@ -2294,11 +2468,11 @@ namespace AuraPlay
             return null;
         }
 
-        private Tuple<string, List<LyricLineDto>, string> TryQqMusicLyrics(string cleanTitle, string primaryArtist, long durationMs, bool allowStretch)
+        private Tuple<string, List<LyricLineDto>, string> TryQqMusicLyrics(string queryTitle, string expectedTitle, string primaryArtist, long durationMs, bool allowStretch)
         {
             try
             {
-                string q = Uri.EscapeDataString((cleanTitle + " " + primaryArtist).Trim());
+                string q = Uri.EscapeDataString((queryTitle + " " + primaryArtist).Trim());
                 string json = HttpGet("https://c.y.qq.com/soso/fcgi-bin/client_search_cp?w=" + q + "&format=json&n=6", 4200, "https://y.qq.com/");
                 var root = JsonUtil.DeserializeDict(json);
                 var data = root != null && root.ContainsKey("data") ? root["data"] as Dictionary<string, object> : null;
@@ -2326,7 +2500,7 @@ namespace AuraPlay
                         sArtist = string.Join(", ", names);
                     }
 
-                    if (!IsStrictProviderMatch(sTitle, sArtist, cleanTitle, primaryArtist, sDurSec, expectedSec, allowStretch))
+                    if (!IsStrictProviderMatch(sTitle, sArtist, expectedTitle, primaryArtist, sDurSec, expectedSec, allowStretch))
                         continue;
 
                     string mid = s.ContainsKey("songmid") ? Convert.ToString(s["songmid"]) : "";
