@@ -176,7 +176,7 @@ namespace AuraPlay
                 foreach (string f in Directory.GetFiles(AppPaths.CacheDir, "meta_*.json"))
                 {
                     string name = Path.GetFileName(f);
-                    if (!name.StartsWith("meta_v12_", StringComparison.OrdinalIgnoreCase))
+                    if (!name.StartsWith("meta_v13_", StringComparison.OrdinalIgnoreCase))
                     {
                         try { File.Delete(f); } catch { }
                     }
@@ -202,7 +202,7 @@ namespace AuraPlay
                 if (fi.Exists && fi.Length > 100 * 1024)
                 {
                     try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); } catch { }
-                    return "https://cache.auraplay.local/mv_" + trackKey + ".mp4";
+                    return "https://media.auraplay.local/mv/" + trackKey + ".mp4";
                 }
             }
             catch { }
@@ -224,7 +224,7 @@ namespace AuraPlay
                 var req = (HttpWebRequest)WebRequest.Create(remoteUrl);
                 req.Method = "GET";
                 req.Timeout = 10000;
-                req.ReadWriteTimeout = 14000;
+                req.ReadWriteTimeout = 16000;
                 req.UserAgent = "AuraPlay/1.0 (https://giahuydevtrai.online)";
 
                 using (var resp = (HttpWebResponse)req.GetResponse())
@@ -234,8 +234,8 @@ namespace AuraPlay
                     if (resp.ContentLength > 42L * 1024 * 1024) return "";
 
                     long written = 0;
-                    byte[] buf = new byte[65536];
-                    using (var dst = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+                    byte[] buf = new byte[131072];
+                    using (var dst = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None, 131072))
                     {
                         int n;
                         while ((n = src.Read(buf, 0, buf.Length)) > 0)
@@ -265,7 +265,7 @@ namespace AuraPlay
                     PruneMusicVideoCache(8);
                 }
 
-                return "https://cache.auraplay.local/mv_" + trackKey + ".mp4";
+                return "https://media.auraplay.local/mv/" + trackKey + ".mp4";
             }
             catch
             {
@@ -303,7 +303,7 @@ namespace AuraPlay
             var res = new TrackEnrichmentResult { trackKey = trackKey };
             if (string.IsNullOrWhiteSpace(title)) return res;
 
-            string cacheFile = Path.Combine(AppPaths.CacheDir, "meta_v12_" + trackKey + ".json");
+            string cacheFile = Path.Combine(AppPaths.CacheDir, "meta_v13_" + trackKey + ".json");
             if (!forceRefresh)
             {
                 try
@@ -416,12 +416,15 @@ namespace AuraPlay
 
         /// <summary>
         /// Cross-validates every word-synced candidate (TTML / YRC / KRC) against the ground-truth reference timeline
-        /// (e.g. exact-duration LRCLIB) so a broken, MV-intro-shifted, or missing-verse file NEVER overrides complete lyrics!
+        /// (e.g. exact-duration LRCLIB) so a broken, MV-intro-shifted, or missing-verse file NEVER overrides complete lyrics.
+        /// When alignToRef is true, phase-locks the winning word-sync track onto Spotify/LRCLIB's exact master timeline
+        /// while preserving 100% of verbatim word-by-word durations inside every line!
         /// </summary>
         public static Tuple<string, List<LyricLineDto>, string, bool, string> SelectBestValidatedWordSync(
             List<Tuple<string, List<LyricLineDto>, string, bool, string>> candidates,
             List<LyricLineDto> refLines,
-            long durationMs)
+            long durationMs,
+            bool alignToRef = false)
         {
             if (candidates == null || candidates.Count == 0) return null;
 
@@ -536,7 +539,164 @@ namespace AuraPlay
                 }
             }
 
+            if (best != null && alignToRef && refReal != null)
+            {
+                best = AlignWordSyncToReference(best, refReal);
+            }
+
             return best;
+        }
+
+        private static List<string> TokenizeOrdered(string s)
+        {
+            var list = new List<string>();
+            if (string.IsNullOrWhiteSpace(s)) return list;
+            string folded = FoldDiacritics(s);
+            var cur = new StringBuilder();
+            foreach (char ch in folded)
+            {
+                if (char.IsLetterOrDigit(ch)) cur.Append(ch);
+                else if (cur.Length > 0) { list.Add(cur.ToString()); cur.Clear(); }
+            }
+            if (cur.Length > 0) list.Add(cur.ToString());
+            return list;
+        }
+
+        private static List<LyricLineDto> CloneAndShiftLyrics(List<LyricLineDto> lines, long shiftMs)
+        {
+            var outList = new List<LyricLineDto>(lines.Count);
+            foreach (var ln in lines)
+            {
+                long effShift = shiftMs < 0 ? Math.Max(-ln.timeMs, shiftMs) : shiftMs;
+                long nextStart = Math.Max(0, ln.timeMs + effShift);
+                long nextEnd = ln.endMs > ln.timeMs ? Math.Max(nextStart + 40, ln.endMs + effShift) : 0;
+                List<LyricWordDto> nextWords = null;
+                if (ln.words != null)
+                {
+                    nextWords = new List<LyricWordDto>(ln.words.Count);
+                    foreach (var w in ln.words)
+                    {
+                        long ws = Math.Max(0, w.startMs + effShift);
+                        long we = Math.Max(ws + 35, w.endMs + effShift);
+                        nextWords.Add(new LyricWordDto
+                        {
+                            startMs = ws,
+                            endMs = we,
+                            text = w.text,
+                            spaceAfter = w.spaceAfter
+                        });
+                    }
+                }
+                outList.Add(new LyricLineDto
+                {
+                    timeMs = nextStart,
+                    endMs = nextEnd,
+                    text = ln.text,
+                    words = nextWords
+                });
+            }
+            return outList;
+        }
+
+        /// <summary>
+        /// Spotify-Reference Phase-Lock Alignment:
+        /// Computes the robust full-song median signed offset between a validated word-sync track (KRC / YRC / TTML)
+        /// and the consensus Spotify/LRCLIB timeline, eliminating MP3/Ogg master shifts (+100..+600ms V-Pop KRC lag
+        /// or -600ms early NetEase YRC) while keeping 100% of verbatim per-word durations intact!
+        /// </summary>
+        private static Tuple<string, List<LyricLineDto>, string, bool, string> AlignWordSyncToReference(
+            Tuple<string, List<LyricLineDto>, string, bool, string> winner,
+            List<LyricLineDto> refReal)
+        {
+            if (winner == null || winner.Item2 == null || refReal == null || refReal.Count < 6)
+                return winner;
+
+            var candReal = winner.Item2.Where(l => !IsSymbolOnlyLine(l.text)).ToList();
+            if (candReal.Count < 4) return winner;
+
+            var candToks = new List<List<string>>(candReal.Count);
+            for (int i = 0; i < candReal.Count; i++)
+                candToks.Add(TokenizeOrdered(candReal[i].text));
+
+            var signedDeltas = new List<long>();
+            foreach (var rl in refReal)
+            {
+                var rToks = TokenizeOrdered(rl.text);
+                if (rToks.Count == 0) continue;
+
+                long bestAbs = long.MaxValue;
+                long bestDt = 0;
+                bool foundStartMatch = false;
+
+                // Priority 1: Match opening word of line (handles phrase-split KRC cleanly without confusing second-half splits!)
+                for (int j = 0; j < candReal.Count; j++)
+                {
+                    long dt = candReal[j].timeMs - rl.timeMs;
+                    long absDt = Math.Abs(dt);
+                    if (absDt > 3000 || absDt >= bestAbs) continue;
+                    var ct = candToks[j];
+                    if (ct.Count == 0) continue;
+                    bool headMatch = string.Equals(ct[0], rToks[0], StringComparison.Ordinal)
+                        || (rToks.Count >= 2 && ct.Count >= 2 && string.Equals(ct[0], rToks[1], StringComparison.Ordinal) && string.Equals(ct[1], rToks[2 < rToks.Count ? 2 : 1], StringComparison.Ordinal));
+                    if (headMatch)
+                    {
+                        bestAbs = absDt;
+                        bestDt = dt;
+                        foundStartMatch = true;
+                    }
+                }
+
+                // Priority 2: High token overlap fallback if OCR misspelled word #1
+                if (!foundStartMatch)
+                {
+                    for (int j = 0; j < candReal.Count; j++)
+                    {
+                        long dt = candReal[j].timeMs - rl.timeMs;
+                        long absDt = Math.Abs(dt);
+                        if (absDt > 3000 || absDt >= bestAbs) continue;
+                        if (TokenOverlap(candReal[j].text, rl.text) >= 0.55)
+                        {
+                            bestAbs = absDt;
+                            bestDt = dt;
+                            foundStartMatch = true;
+                        }
+                    }
+                }
+
+                if (foundStartMatch) signedDeltas.Add(bestDt);
+            }
+
+            if (signedDeltas.Count < 4) return winner;
+
+            signedDeltas.Sort();
+            long p25 = signedDeltas[signedDeltas.Count / 4];
+            long medDelta = signedDeltas[signedDeltas.Count / 2];
+            long p75 = signedDeltas[(signedDeltas.Count * 3) / 4];
+            if ((p75 - p25) > 950) return winner;
+
+            string src = winner.Item5 ?? "";
+            long shiftMs = 0;
+
+            if (string.Equals(src, "ttml", StringComparison.OrdinalIgnoreCase))
+            {
+                // Preserve Apple Music Studio TTML exact vocal alignment unless it came from a genuinely shifted master (>450ms off)!
+                if (Math.Abs(medDelta - 220) > 450)
+                    shiftMs = -(medDelta - 220);
+            }
+            else
+            {
+                // Lock KRC / YRC onto Spotify/LRCLIB's opening cadence (+120ms target so line switches right with Spotify
+                // and word #1 illuminates slightly before the singer's voice with our UI vocal-anticipation lead!)
+                long rawShift = -(medDelta - 120);
+                if (Math.Abs(rawShift) >= 60)
+                    shiftMs = rawShift;
+            }
+
+            if (shiftMs == 0 || Math.Abs(shiftMs) > 2400)
+                return winner;
+
+            var shifted = CloneAndShiftLyrics(winner.Item2, shiftMs);
+            return Tuple.Create(winner.Item1, shifted, winner.Item3, winner.Item4, winner.Item5);
         }
 
         private static void ScaleLyricsTiming(List<LyricLineDto> lines, double ratio)
@@ -855,11 +1015,11 @@ namespace AuraPlay
 
             Func<Tuple<string, List<LyricLineDto>, string>, string, Tuple<string, List<LyricLineDto>, string, bool, string>> finalizeLineOrWord = (lineRes, srcName) =>
             {
-                // Cross-validate word-sync candidates against the ground-truth reference timeline so NO section is EVER skipped!
+                // Cross-validate & Spotify-phase-lock word-sync candidates against the ground-truth reference timeline!
                 var cands = collectWordCandidates(3600);
                 if (cands.Count > 0)
                 {
-                    var validated = SelectBestValidatedWordSync(cands, lineRes.Item2, durationMs);
+                    var validated = SelectBestValidatedWordSync(cands, lineRes.Item2, durationMs, alignToRef: true);
                     if (validated != null) return validated;
                 }
                 bool enhWord = HasRealWordTimestamps(lineRes.Item2);
@@ -914,7 +1074,7 @@ namespace AuraPlay
                     {
                         if (wordCands.Count > 0)
                         {
-                            var validated = SelectBestValidatedWordSync(wordCands, consensusRef.lines, durationMs);
+                            var validated = SelectBestValidatedWordSync(wordCands, consensusRef.lines, durationMs, alignToRef: true);
                             if (validated != null) return validated;
 
                             // If LRCLIB only had 1 unconfirmed row that disagreed with word-sync, check 2-provider consensus / truncation shield
@@ -1364,13 +1524,13 @@ namespace AuraPlay
 
         private static readonly Regex EnhancedWordTagRegex = new Regex(@"<(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?>([^<]*)", RegexOptions.Compiled);
         private static readonly Regex CreditLineRegex = new Regex(@"^(?:作词|作曲|编曲|制作人|录音|混音|母带|监制|词|曲|和声|吉他|贝斯|鼓|弦乐|Lyrics\s*by|Written\s*by|Composed\s*by|Produced\s*by|Arranged\s*by|Music\s*by|Vocal|Producer|Sáng\s*tác|Trình\s*bày|Hòa\s*âm)\s*[:：]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-        private static readonly Regex TitleArtistStubRegex = new Regex(@"^[^-—]{1,48}\s*[-—]\s*[^-—]{1,48}$", RegexOptions.Compiled);
+        private static readonly Regex TitleArtistStubRegex = new Regex(@"^(?:[^-—]{1,48}\s*[-—]\s*[^-—]{1,48}|.{1,64}\s+[-—]\s+.{1,64})$", RegexOptions.Compiled);
 
         private static bool IsCreditOrHeaderLine(string text, long timeMs, long lineDur, bool isLeading)
         {
             if (string.IsNullOrWhiteSpace(text)) return true;
             if (timeMs <= 30000 && CreditLineRegex.IsMatch(text)) return true;
-            if (isLeading && timeMs <= 5000 && (lineDur <= 250 || TitleArtistStubRegex.IsMatch(text))) return true;
+            if (isLeading && timeMs <= 6000 && (lineDur <= 250 || TitleArtistStubRegex.IsMatch(text))) return true;
             return false;
         }
 

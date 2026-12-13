@@ -241,7 +241,7 @@
       const perTrackOff = (state.trackKey && settings.trackOffsets && typeof settings.trackOffsets[state.trackKey] === 'number')
         ? settings.trackOffsets[state.trackKey]
         : (typeof settings.lyricOffsetMs === 'number' ? settings.lyricOffsetMs : 0);
-      const effPos = Math.max(0, pos + perTrackOff + (state.wordSynced ? 0 : -140));
+      const effPos = Math.max(0, pos + perTrackOff + (state.wordSynced ? 75 : 20));
       let curText = '';
       for (let i = 0; i < state.lyrics.length; i++) {
         if (state.lyrics[i].timeMs <= effPos) curText = state.lyrics[i].text;

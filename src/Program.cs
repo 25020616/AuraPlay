@@ -247,21 +247,24 @@ namespace AuraPlay
                 string.Format("ttml='{0}' yrcWords={1}", ttmlTest.Count > 0 ? ttmlTest[0].text : "none", yrcTest.Count > 0 ? yrcTest[0].words.Count : 0));
 
             var duvetRes = meta.EnrichTrack("selftest_duvet", "Duvet", "bôa", "Twilight", 203000, forceRefresh: true);
-            check("Real Word-Sync TTML/YRC Live Fetch (Duvet)",
-                duvetRes != null && duvetRes.lyricsStatus == "synced" && duvetRes.wordSynced && duvetRes.lyrics.Count >= 10 && duvetRes.lyrics[0].words != null && duvetRes.lyrics[0].words.Count >= 3,
-                string.Format("src={0} wordSynced={1} lines={2} firstWords={3}",
-                    duvetRes?.lyricsSource ?? "none", duvetRes?.wordSynced ?? false, duvetRes?.lyrics?.Count ?? 0,
+            long duvetFirst = (duvetRes != null && duvetRes.lyrics != null && duvetRes.lyrics.Count > 0) ? duvetRes.lyrics[0].timeMs : 0;
+            check("Real Word-Sync TTML/YRC Live Fetch (Duvet Studio Timing Preserved)",
+                duvetRes != null && duvetRes.lyricsStatus == "synced" && duvetRes.wordSynced && duvetRes.lyrics.Count >= 10
+                && duvetRes.lyrics[0].words != null && duvetRes.lyrics[0].words.Count >= 3
+                && duvetFirst >= 1150 && duvetFirst <= 1400,
+                string.Format("src={0} wordSynced={1} lines={2} first={3}ms firstWords={4}",
+                    duvetRes?.lyricsSource ?? "none", duvetRes?.wordSynced ?? false, duvetRes?.lyrics?.Count ?? 0, duvetFirst,
                     duvetRes != null && duvetRes.lyrics != null && duvetRes.lyrics.Count > 0 ? (duvetRes.lyrics[0].words?.Count ?? 0) : 0));
 
             var krcParseTest = MetadataService.ParseKrc(
-                "[25,25]<0,25,0>Không Buông - Hngle\n[2808,3584]<0,240,0>Anh <240,232,0>nhớ <472,49,0>t<521,50,0>ừ<571,149,0>ng <720,416,0>phút");
+                "[25,25]<0,25,0>Không Buông - Hngle\n[619,1400]<0,400,0>Chung Ta Khong Thuoc Ve Nhau - Son Tung M-TP\n[2808,3584]<0,240,0>Anh <240,232,0>nhớ <472,49,0>t<521,50,0>ừ<571,149,0>ng <720,416,0>phút");
             bool krcMergeOk = krcParseTest.Count == 1
                 && krcParseTest[0].text == "Anh nhớ từng phút"
                 && krcParseTest[0].words != null && krcParseTest[0].words.Count == 4
                 && krcParseTest[0].words[2].text == "từng"
                 && krcParseTest[0].words[2].startMs == 3280
                 && krcParseTest[0].words[2].endMs == 3528;
-            check("Kugou KRC Vietnamese Sub-Char Merge & Stub Filter", krcMergeOk,
+            check("Kugou KRC Vietnamese Sub-Char Merge & Hyphen-Artist Stub Filter", krcMergeOk,
                 krcParseTest.Count > 0 ? string.Format("text='{0}' words={1} w2='{2}' [{3}..{4}]",
                     krcParseTest[0].text, krcParseTest[0].words?.Count ?? 0,
                     krcParseTest[0].words != null && krcParseTest[0].words.Count > 2 ? krcParseTest[0].words[2].text : "",
@@ -271,10 +274,10 @@ namespace AuraPlay
             var kbuongRes = meta.EnrichTrack("selftest_kbuong", "Không Buông", "Hngle", "", 174000, forceRefresh: true);
             check("Real Word-Sync Kugou KRC Live Fetch (Không Buông)",
                 kbuongRes != null && kbuongRes.lyricsStatus == "synced" && kbuongRes.wordSynced && kbuongRes.lyricsSource == "krc" && kbuongRes.lyrics.Count >= 18 && kbuongRes.lyrics[0].words != null && kbuongRes.lyrics[0].words.Count >= 4,
-                string.Format("src={0} wordSynced={1} lines={2} firstLine='{3}' firstWords={4}",
+                string.Format("src={0} wordSynced={1} lines={2} first={3}ms firstLine='{4}'",
                     kbuongRes?.lyricsSource ?? "none", kbuongRes?.wordSynced ?? false, kbuongRes?.lyrics?.Count ?? 0,
-                    kbuongRes != null && kbuongRes.lyrics != null && kbuongRes.lyrics.Count > 0 ? kbuongRes.lyrics[0].text : "",
-                    kbuongRes != null && kbuongRes.lyrics != null && kbuongRes.lyrics.Count > 0 ? (kbuongRes.lyrics[0].words?.Count ?? 0) : 0));
+                    kbuongRes != null && kbuongRes.lyrics != null && kbuongRes.lyrics.Count > 0 ? kbuongRes.lyrics[0].timeMs : 0,
+                    kbuongRes != null && kbuongRes.lyrics != null && kbuongRes.lyrics.Count > 0 ? kbuongRes.lyrics[0].text : ""));
 
             var multiLrc = MetadataService.ParseLrc("[00:45.10][01:52.30]Chorus line\n[00:49.50]\n");
             check("Multi-Timestamp LRC & Blank Vocal-End Marker Parser",
@@ -285,8 +288,8 @@ namespace AuraPlay
             long genFirst = (genRes != null && genRes.lyrics != null && genRes.lyrics.Count > 0) ? genRes.lyrics[0].timeMs : 0;
             long genLast = (genRes != null && genRes.lyrics != null && genRes.lyrics.Count > 0) ? genRes.lyrics[genRes.lyrics.Count - 1].timeMs : 0;
             bool genOk = genRes != null && genRes.lyricsStatus == "synced" && genRes.wordSynced && genRes.lyrics.Count >= 45
-                && genFirst >= 38000 && genFirst <= 42500 && genLast >= 230000;
-            check("Genesis (Grimes) Rejects Broken KRC/YRC & Picks Complete 1:1 Word-Sync", genOk,
+                && genFirst >= 39500 && genFirst <= 41400 && genLast >= 230000;
+            check("Genesis (Grimes) Spotify-Phase-Locked 1:1 Word-Sync", genOk,
                 string.Format("src={0} wordSynced={1} lines={2} first={3}ms last={4}ms",
                     genRes?.lyricsSource ?? "none", genRes?.wordSynced ?? false, genRes?.lyrics?.Count ?? 0, genFirst, genLast));
 
@@ -302,8 +305,8 @@ namespace AuraPlay
             long tydsLast = (tydsRes != null && tydsRes.lyrics != null && tydsRes.lyrics.Count > 0) ? tydsRes.lyrics[tydsRes.lyrics.Count - 1].timeMs : 0;
             bool tydsClean = tydsRes != null && !(tydsRes.plainLyrics ?? "").Contains("\u03F9") && !(tydsRes.plainLyrics ?? "").Contains("\u018A");
             bool tydsOk = tydsRes != null && tydsRes.lyricsStatus == "synced" && tydsRes.wordSynced && tydsRes.lyricsSource == "krc"
-                && tydsRes.lyrics.Count >= 80 && tydsFirst >= 41000 && tydsFirst <= 44000 && tydsLast >= 300000 && tydsClean;
-            check("Tình Yêu Đến Sau Multi-Source Consensus Rejects 23s-Early LRCLIB /api/get", tydsOk,
+                && tydsRes.lyrics.Count >= 80 && tydsFirst >= 41800 && tydsFirst <= 42550 && tydsLast >= 300000 && tydsClean;
+            check("Tình Yêu Đến Sau Phase-Locks KRC to Spotify Timeline (Eliminates +440ms Lag)", tydsOk,
                 string.Format("src={0} wordSynced={1} lines={2} first={3}ms last={4}ms clean={5}",
                     tydsRes?.lyricsSource ?? "none", tydsRes?.wordSynced ?? false, tydsRes?.lyrics?.Count ?? 0, tydsFirst, tydsLast, tydsClean));
 
@@ -311,10 +314,27 @@ namespace AuraPlay
             long ttFirst = (ttRes != null && ttRes.lyrics != null && ttRes.lyrics.Count > 0) ? ttRes.lyrics[0].timeMs : 0;
             long ttLast = (ttRes != null && ttRes.lyrics != null && ttRes.lyrics.Count > 0) ? ttRes.lyrics[ttRes.lyrics.Count - 1].timeMs : 0;
             bool ttOk = ttRes != null && ttRes.lyricsStatus == "synced" && ttRes.wordSynced && ttRes.lyricsSource == "krc"
-                && ttRes.lyrics.Count >= 90 && ttFirst >= 17400 && ttFirst <= 18500 && ttLast >= 210000;
-            check("ThichThich (Phương Ly) Diacritic Folding & Consensus Word-Sync", ttOk,
+                && ttRes.lyrics.Count >= 90 && ttFirst >= 17000 && ttFirst <= 17950 && ttLast >= 210000;
+            check("ThichThich (Phương Ly) Diacritic Folding & Phase-Locked Word-Sync", ttOk,
                 string.Format("src={0} wordSynced={1} lines={2} first={3}ms last={4}ms",
                     ttRes?.lyricsSource ?? "none", ttRes?.wordSynced ?? false, ttRes?.lyrics?.Count ?? 0, ttFirst, ttLast));
+
+            var ctktvnRes = meta.EnrichTrack("selftest_ctktvn", "Chúng Ta Không Thuộc Về Nhau", "Sơn Tùng M-TP", "", 233010, forceRefresh: true);
+            long ctFirst = (ctktvnRes != null && ctktvnRes.lyrics != null && ctktvnRes.lyrics.Count > 0) ? ctktvnRes.lyrics[0].timeMs : 0;
+            string ctLine0 = (ctktvnRes != null && ctktvnRes.lyrics != null && ctktvnRes.lyrics.Count > 0) ? (ctktvnRes.lyrics[0].text ?? "") : "";
+            bool ctOk = ctktvnRes != null && ctktvnRes.lyricsStatus == "synced" && ctktvnRes.lyrics.Count >= 40
+                && ctFirst >= 4200 && ctFirst <= 8350 && !ctLine0.Contains("M-TP");
+            check("Chúng Ta Không Thuộc Về Nhau Strips M-TP Header Stub & Syncs to Spotify", ctOk,
+                string.Format("src={0} wordSynced={1} lines={2} first={3}ms line0='{4}'",
+                    ctktvnRes?.lyricsSource ?? "none", ctktvnRes?.wordSynced ?? false, ctktvnRes?.lyrics?.Count ?? 0, ctFirst, ctLine0));
+
+            var tgRes = meta.EnrichTrack("selftest_thucgiac", "Thức Giấc", "Da LAB", "", 269000, forceRefresh: true);
+            long tgFirst = (tgRes != null && tgRes.lyrics != null && tgRes.lyrics.Count > 0) ? tgRes.lyrics[0].timeMs : 0;
+            bool tgOk = tgRes != null && tgRes.lyricsStatus == "synced" && tgRes.lyrics.Count >= 35
+                && tgFirst >= 15300 && tgFirst <= 16050;
+            check("Thức Giấc (Da LAB) Phase-Locked to Spotify Timeline", tgOk,
+                string.Format("src={0} wordSynced={1} lines={2} first={3}ms",
+                    tgRes?.lyricsSource ?? "none", tgRes?.wordSynced ?? false, tgRes?.lyrics?.Count ?? 0, tgFirst));
 
             var imgodRes = meta.EnrichTrack("selftest_imgod", "I'm God", "Clams Casino", "Instrumental Relics", 276000, forceRefresh: true);
             check("Instrumental Shield Blocks Fan Rap Overlays (I'm God)",
@@ -328,12 +348,15 @@ namespace AuraPlay
                 for (int i = 0; i < fakeMp4.Length; i++) fakeMp4[i] = (byte)(i & 0xFF);
                 File.WriteAllBytes(tmpMv, fakeMp4);
                 string cachedUrl = MetadataService.GetCachedMusicVideoUrlIfReady("selftest_video");
+                string resolvedPath = WebViewHostHelper.ResolveMediaFilePath(cachedUrl, () => "");
                 byte[] slice = new byte[16];
                 int readN;
-                using (var rfs = new RangeFileStream(tmpMv, 1024, 16))
+                using (var rfs = new RangeFileStream(resolvedPath, 1024, 16))
                     readN = rfs.Read(slice, 0, 16);
-                bool mvCacheOk = cachedUrl == "https://cache.auraplay.local/mv_selftest_video.mp4" && readN == 16 && slice[0] == 0 && slice[15] == 15;
-                check("Local SSD MV Cache & Sequential Range Stream", mvCacheOk, cachedUrl);
+                bool mvCacheOk = cachedUrl == "https://media.auraplay.local/mv/selftest_video.mp4"
+                    && string.Equals(Path.GetFullPath(resolvedPath), Path.GetFullPath(tmpMv), StringComparison.OrdinalIgnoreCase)
+                    && readN == 16 && slice[0] == 0 && slice[15] == 15;
+                check("Local SSD MV Cache HTTP 206 Range Route & Stream", mvCacheOk, cachedUrl);
             }
             finally
             {
@@ -690,19 +713,21 @@ namespace AuraPlay
                                     BroadcastState();
                                 });
 
-                                // Cache remote Apple/iTunes 1080p MV to local SSD so looping & playback have ZERO network stutter!
+                                // Cache remote Apple/iTunes 1080p MV to local SSD at 100% uncontested bandwidth BEFORE starting <video>
+                                // (eliminates 2x simultaneous 20MB download fight, CORS stalls, and network buffering freezes!).
                                 string remoteMv = enriched.musicVideoUrl ?? "";
                                 if (remoteMv.StartsWith("http", StringComparison.OrdinalIgnoreCase)
                                     && string.IsNullOrEmpty(MetadataService.GetCachedMusicVideoUrlIfReady(capKey)))
                                 {
                                     string localMv = MetadataService.EnsureMusicVideoCached(capKey, remoteMv, () => _enrichedTrackKey == capKey);
-                                    if (!string.IsNullOrEmpty(localMv) && _enrichedTrackKey == capKey)
+                                    string resolvedMv = !string.IsNullOrEmpty(localMv) ? localMv : remoteMv;
+                                    if (!string.IsNullOrEmpty(resolvedMv) && _enrichedTrackKey == capKey)
                                     {
-                                        string payload = JsonUtil.Serialize(new { type = "mvCached", trackKey = capKey, url = localMv });
+                                        string payload = JsonUtil.Serialize(new { type = "mvCached", trackKey = capKey, url = resolvedMv });
                                         RunOnUi(() =>
                                         {
                                             if (_currentState != null && _currentState.trackKey == capKey)
-                                                _currentState.musicVideoUrl = localMv;
+                                                _currentState.musicVideoUrl = resolvedMv;
                                             _stageForm?.PostJson(payload);
                                             _wallpaperForm?.PostJson(payload);
                                         });
@@ -795,7 +820,13 @@ namespace AuraPlay
                 st.lyrics = en.lyrics ?? new List<LyricLineDto>();
                 st.plainLyrics = en.plainLyrics ?? "";
                 string localMv = MetadataService.GetCachedMusicVideoUrlIfReady(st.trackKey);
-                st.musicVideoUrl = !string.IsNullOrEmpty(localMv) ? localMv : (en.musicVideoUrl ?? "");
+                // Only play local 206-Range SSD video immediately; remote MVs wait ~1.5-3s for EnsureMusicVideoCached
+                // to finish at full speed, then arrive via mvCached (never competing 2x on bandwidth!).
+                st.musicVideoUrl = !string.IsNullOrEmpty(localMv)
+                    ? localMv
+                    : (!string.IsNullOrEmpty(en.musicVideoUrl) && !en.musicVideoUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                        ? en.musicVideoUrl
+                        : "");
                 if (string.IsNullOrEmpty(st.artworkUrl) && !string.IsNullOrEmpty(en.highResArtworkUrl))
                     st.artworkUrl = en.highResArtworkUrl;
             }

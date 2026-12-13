@@ -1331,9 +1331,9 @@ namespace AuraPlay
 
         private long GetAcousticLatencyCompMs(string sourceId)
         {
-            long baseMs = 150; // True Windows WASAPI shared-mode render latency for 1:1 TTML/KRC/YRC vocal onset!
-            if (string.Equals(sourceId, "web", StringComparison.OrdinalIgnoreCase)) baseMs = 120;
-            else if (string.Equals(sourceId, "apple-music", StringComparison.OrdinalIgnoreCase)) baseMs = 110;
+            long baseMs = 135; // Calibrated Windows WASAPI shared-mode render latency for crisp 1:1 vocal sync
+            if (string.Equals(sourceId, "web", StringComparison.OrdinalIgnoreCase)) baseMs = 110;
+            else if (string.Equals(sourceId, "apple-music", StringComparison.OrdinalIgnoreCase)) baseMs = 100;
 
             long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             if (now - _lastLatencyProbeMs > 12000)

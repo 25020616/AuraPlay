@@ -389,7 +389,9 @@
   let videoPalette = null;
   let videoSampleBlocked = false;
   let desiredVideoSrc = '';
-  let pendingLocalVideoSrc = '';
+  let videoLastTime = -1;
+  let videoLastProgressAt = 0;
+  let videoStallRetries = 0;
   let lastRootPaletteRgb = null;
   let lastBroadcastHex = '';
   let lastVibeTierForColor = '';
@@ -949,11 +951,13 @@
       }
     }
 
-    // Re-sync colors when vibe tier shifts in 'vibe' color mode, or gentle low-overhead Ambilight video sampling every 2.6s!
+    // Re-sync colors when vibe tier shifts in 'vibe' color mode, or ultra-gentle Ambilight video sampling every 14s
+    // ONLY when colorTheme actually uses video colors (eliminates periodic GPU->CPU texture readback stutters!).
+    const usesVideoColor = settings.colorTheme === 'theme' || settings.colorTheme === 'album' || settings.colorTheme === 'hybrid';
     if (settings.colorTheme === 'vibe' && tier !== lastVibeTierForColor) {
       lastVibeTierForColor = tier;
       updatePaletteTargets(true);
-    } else if (!IS_WALLPAPER && !videoSampleBlocked && !modalOpen && now >= wheelBusyUntil && now - lastVideoSampleMs > 2600 && elVideo && elVideo.classList.contains('is-playing') && !elVideo.paused) {
+    } else if (usesVideoColor && !IS_WALLPAPER && !videoSampleBlocked && !modalOpen && now >= wheelBusyUntil && now - lastVideoSampleMs > 14000 && elVideo && elVideo.classList.contains('is-playing') && !elVideo.paused) {
       lastVideoSampleMs = now;
       if (sampleVideoFramePalette()) updatePaletteTargets(false);
     }
@@ -1426,13 +1430,14 @@
 
     if (effectiveLyricLines.length > 0 && settings.showLyrics) {
       const userOffset = getCurrentTrackOffsetMs();
-      // Real word-sync (TTML/YRC/KRC) is authored on exact vocal attack (0ms extra cue offset);
-      // Line-only LRC files are typically cued ~140ms early for visual reading -> auto-align both to 1:1 vocal onset!
-      const lineCueComp = state.wordSynced ? 0 : -140;
-      const effectivePos = Math.max(0, pos + userOffset + lineCueComp);
+      // Vocal-anticipation lead:
+      // - Word-synced (TTML/KRC/YRC, Spotify-phase-locked): +75ms lead so word #1 begins illuminating a few tens of ms
+      //   right BEFORE the singer starts singing, then remaining words track 1:1 with the vocal!
+      // - Line-only LRC (Spotify/LRCLIB cadence): +20ms so lines open in tight lockstep with Spotify!
+      const vocalLeadMs = state.wordSynced ? 75 : 20;
+      const effectivePos = Math.max(0, pos + userOffset + vocalLeadMs);
 
-      // Find exact active line; pre-cue incoming line by 95ms ONLY when previous line already finished
-      // so the line glides in smoothly BEFORE syllable #1 illuminates at exact w.startMs!
+      // Find active line; pre-cue incoming line smoothly before word #1 illuminates (160ms after finished line, 55ms back-to-back)
       let idx = -1;
       for (let i = 0; i < effectiveLyricLines.length; i++) {
         if (effectiveLyricLines[i].timeMs <= effectivePos) idx = i;
@@ -1441,8 +1446,9 @@
       if (idx + 1 < effectiveLyricLines.length) {
         const nextLn = effectiveLyricLines[idx + 1];
         const prevEnd = idx >= 0 ? (effectiveLyricLines[idx].endMs || 0) : 0;
-        const canPreCue = idx < 0 || (prevEnd > 0 && prevEnd <= effectivePos) || (nextLn.timeMs - effectiveLyricLines[idx].timeMs > 2500);
-        if (canPreCue && nextLn.timeMs <= effectivePos + 95) {
+        const prevFinished = idx < 0 || (prevEnd > 0 && prevEnd <= effectivePos) || (nextLn.timeMs - effectiveLyricLines[idx].timeMs > 2200);
+        const preCueMs = prevFinished ? 160 : 55;
+        if (nextLn.timeMs <= effectivePos + preCueMs) {
           idx = idx + 1;
         }
       }
@@ -1772,8 +1778,12 @@
   requestAnimationFrame(frame);
 
   // =========================================================
-  // 5. BACKDROP MEDIA ENGINE (Zero-Stutter Hardware Overlay + Local SSD Cache)
+  // 5. BACKDROP MEDIA ENGINE (Zero-Stutter HTTP 206 SSD Cache + Freeze Watchdog)
   // =========================================================
+  function isLocalAuraMediaUrl(url) {
+    return typeof url === 'string' && (url.includes('media.auraplay.local') || url.includes('cache.auraplay.local'));
+  }
+
   function setVideoPlayingState(active) {
     elVideo.classList.toggle('is-playing', !!active);
     document.body.classList.toggle('has-video-playing', !!active);
@@ -1782,12 +1792,15 @@
   function clearBackdropVideo() {
     currentVideoSrc = '';
     desiredVideoSrc = '';
-    pendingLocalVideoSrc = '';
     videoPalette = null;
     videoSampleBlocked = false;
+    videoLastTime = -1;
+    videoLastProgressAt = 0;
+    videoStallRetries = 0;
     setVideoPlayingState(false);
     elVideo.pause();
     elVideo.removeAttribute('src');
+    elVideo.removeAttribute('crossorigin');
     elVideo.load();
     updatePaletteTargets(true);
   }
@@ -1810,13 +1823,20 @@
 
     currentVideoSrc = url;
     desiredVideoSrc = url;
-    pendingLocalVideoSrc = '';
     videoPalette = null;
-    videoSampleBlocked = false;
+    const isLocal = isLocalAuraMediaUrl(url);
+    videoSampleBlocked = !isLocal;
+    videoLastTime = -1;
+    videoLastProgressAt = performance.now();
+    videoStallRetries = 0;
     setVideoPlayingState(false);
 
     elVideo.loop = true;
-    elVideo.crossOrigin = 'anonymous';
+    elVideo.muted = true;
+    elVideo.playsInline = true;
+    // Only set CORS anonymous on our own Range-serving local host; NEVER stall Apple remote CDN on CORS preflight!
+    if (isLocal) elVideo.crossOrigin = 'anonymous';
+    else elVideo.removeAttribute('crossorigin');
     elVideo.src = url;
     elVideo.load();
 
@@ -1824,36 +1844,20 @@
       if (currentVideoSrc !== url || document.hidden || (IS_WALLPAPER && wallpaperThrottled)) return;
       elVideo.play().then(() => {
         if (currentVideoSrc !== url) return;
+        videoLastTime = elVideo.currentTime || 0;
+        videoLastProgressAt = performance.now();
+        videoStallRetries = 0;
         setVideoPlayingState(true);
-        if (!IS_WALLPAPER) {
-          setTimeout(() => { if (sampleVideoFramePalette()) updatePaletteTargets(true); }, 380);
+        const usesVideoColor = settings.colorTheme === 'theme' || settings.colorTheme === 'album' || settings.colorTheme === 'hybrid';
+        if (!IS_WALLPAPER && isLocal && usesVideoColor) {
+          lastVideoSampleMs = performance.now();
+          setTimeout(() => { if (currentVideoSrc === url && sampleVideoFramePalette()) updatePaletteTargets(true); }, 550);
         }
       }).catch(() => setVideoPlayingState(false));
     };
 
     if (elVideo.readyState >= 3) startWhenReady();
     else elVideo.addEventListener('canplay', startWhenReady, { once: true });
-  }
-
-  function swapToPendingLocalVideo() {
-    if (!pendingLocalVideoSrc) return;
-    const nextLocal = pendingLocalVideoSrc;
-    pendingLocalVideoSrc = '';
-    if (IS_WALLPAPER && wallpaperThrottled) {
-      desiredVideoSrc = nextLocal;
-      return;
-    }
-    currentVideoSrc = nextLocal;
-    desiredVideoSrc = nextLocal;
-    videoSampleBlocked = false;
-    elVideo.loop = true;
-    elVideo.crossOrigin = 'anonymous';
-    elVideo.src = nextLocal;
-    elVideo.load();
-    elVideo.addEventListener('canplay', () => {
-      if (currentVideoSrc !== nextLocal || document.hidden) return;
-      elVideo.play().then(() => setVideoPlayingState(true)).catch(() => {});
-    }, { once: true });
   }
 
   function syncBackdropMedia() {
@@ -1886,35 +1890,84 @@
     }
 
     if (wantVideo) {
-      if (wantVideo !== currentVideoSrc && wantVideo !== pendingLocalVideoSrc) {
-        // Avoid mid-stream blink if upgrading remote iTunes MV to newly finished local SSD cache
-        const isLocalUpgrade = wantVideo.includes('cache.auraplay.local/mv_')
-          && currentVideoSrc.startsWith('http')
-          && !currentVideoSrc.includes('cache.auraplay.local')
-          && elVideo.classList.contains('is-playing')
-          && !elVideo.paused
-          && elVideo.readyState >= 3;
-        if (isLocalUpgrade) {
-          pendingLocalVideoSrc = wantVideo;
-          elVideo.loop = false; // Swap cleanly to zero-buffer SSD file on loop end!
-        } else {
-          activateVideoSource(wantVideo);
-        }
+      if (wantVideo !== currentVideoSrc) {
+        activateVideoSource(wantVideo);
       }
     } else if (currentVideoSrc || desiredVideoSrc) {
       clearBackdropVideo();
     }
   }
 
-  elVideo.addEventListener('playing', () => { if (currentVideoSrc) setVideoPlayingState(true); });
+  elVideo.addEventListener('playing', () => {
+    if (!currentVideoSrc) return;
+    videoLastTime = elVideo.currentTime || 0;
+    videoLastProgressAt = performance.now();
+    videoStallRetries = 0;
+    setVideoPlayingState(true);
+  });
+  elVideo.addEventListener('timeupdate', () => {
+    if (!currentVideoSrc || elVideo.paused) return;
+    const t = elVideo.currentTime || 0;
+    if (Math.abs(t - videoLastTime) >= 0.03) {
+      videoLastTime = t;
+      videoLastProgressAt = performance.now();
+      videoStallRetries = 0;
+    }
+  });
+  elVideo.addEventListener('ended', () => {
+    if (!currentVideoSrc || document.hidden || (IS_WALLPAPER && wallpaperThrottled)) return;
+    try { elVideo.currentTime = 0; } catch {}
+    elVideo.play().catch(() => {});
+  });
   elVideo.addEventListener('error', () => { setVideoPlayingState(false); });
-  elVideo.addEventListener('ended', () => { if (pendingLocalVideoSrc) swapToPendingLocalVideo(); });
-  elVideo.addEventListener('stalled', () => { if (pendingLocalVideoSrc) swapToPendingLocalVideo(); });
+
+  // Lightweight 1Hz Video Freeze Watchdog: auto-recovers decoder stalls & loop hangs, or falls back to artwork — NEVER stays frozen!
+  setInterval(() => {
+    if (!currentVideoSrc || document.hidden || (IS_WALLPAPER && wallpaperThrottled)) return;
+    if (!elVideo.classList.contains('is-playing')) return;
+    const now = performance.now();
+    if (elVideo.paused) {
+      if (now - videoLastProgressAt >= 1500) {
+        videoLastProgressAt = now;
+        elVideo.play().catch(() => {});
+      }
+      return;
+    }
+    const curT = elVideo.currentTime || 0;
+    if (Math.abs(curT - videoLastTime) >= 0.03) {
+      videoLastTime = curT;
+      videoLastProgressAt = now;
+      videoStallRetries = 0;
+      return;
+    }
+    if (now - videoLastProgressAt >= 2500) {
+      videoStallRetries++;
+      videoLastProgressAt = now;
+      if (videoStallRetries <= 2) {
+        const dur = Number.isFinite(elVideo.duration) && elVideo.duration > 1 ? elVideo.duration : 0;
+        const nudge = (dur > 0 && curT >= dur - 0.35) ? 0.02 : (curT + 0.08);
+        try { elVideo.currentTime = nudge; } catch {}
+        elVideo.play().catch(() => {});
+      } else if (videoStallRetries === 3) {
+        const src = currentVideoSrc;
+        elVideo.load();
+        elVideo.addEventListener('canplay', () => {
+          if (currentVideoSrc === src && !document.hidden) elVideo.play().catch(() => {});
+        }, { once: true });
+      } else {
+        setVideoPlayingState(false);
+        elVideo.pause();
+      }
+    }
+  }, 1000);
+
   document.addEventListener('visibilitychange', () => {
     if (!currentVideoSrc && !desiredVideoSrc) return;
     if (document.hidden) {
       if (!elVideo.paused) elVideo.pause();
     } else if (!(IS_WALLPAPER && wallpaperThrottled)) {
+      videoLastProgressAt = performance.now();
+      videoStallRetries = 0;
       if (desiredVideoSrc && desiredVideoSrc !== currentVideoSrc) activateVideoSource(desiredVideoSrc);
       else if (currentVideoSrc && elVideo.paused) elVideo.play().catch(() => {});
     }
@@ -3715,10 +3768,10 @@
           if (wallpaperThrottled) {
             if (elVideo && !elVideo.paused) elVideo.pause();
           } else {
+            videoLastProgressAt = performance.now();
+            videoStallRetries = 0;
             if (desiredVideoSrc && desiredVideoSrc !== currentVideoSrc) {
               activateVideoSource(desiredVideoSrc);
-            } else if (pendingLocalVideoSrc) {
-              swapToPendingLocalVideo();
             } else if (currentVideoSrc && elVideo && elVideo.paused) {
               elVideo.play().catch(() => {});
             }

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -102,6 +103,26 @@ namespace AuraPlay
             core.Navigate(startUrl);
         }
 
+        private static readonly Regex CachedMvKeyRegex = new Regex(@"^/mv/([A-Za-z0-9_-]{1,64})\.mp4$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        internal static string ResolveMediaFilePath(string requestUri, Func<string> getCustomVideoPath)
+        {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(requestUri))
+                {
+                    var uri = new Uri(requestUri);
+                    var m = CachedMvKeyRegex.Match(uri.AbsolutePath);
+                    if (m.Success)
+                    {
+                        return Path.Combine(AppPaths.CacheDir, "mv_" + m.Groups[1].Value + ".mp4");
+                    }
+                }
+            }
+            catch { }
+            return getCustomVideoPath?.Invoke();
+        }
+
         private static void HandleCustomVideoRequest(
             CoreWebView2 core,
             CoreWebView2WebResourceRequestedEventArgs e,
@@ -109,7 +130,15 @@ namespace AuraPlay
         {
             try
             {
-                string filePath = getCustomVideoPath?.Invoke();
+                if (string.Equals(e.Request.Method, "OPTIONS", StringComparison.OrdinalIgnoreCase))
+                {
+                    e.Response = core.Environment.CreateWebResourceResponse(
+                        Stream.Null, 204, "No Content",
+                        "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: Range");
+                    return;
+                }
+
+                string filePath = ResolveMediaFilePath(e.Request.Uri, getCustomVideoPath);
                 if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
                 {
                     e.Response = core.Environment.CreateWebResourceResponse(Stream.Null, 404, "Not Found", "Access-Control-Allow-Origin: *");
@@ -118,6 +147,12 @@ namespace AuraPlay
 
                 var fi = new FileInfo(filePath);
                 long total = fi.Length;
+                if (total <= 0)
+                {
+                    e.Response = core.Environment.CreateWebResourceResponse(Stream.Null, 404, "Not Found", "Access-Control-Allow-Origin: *");
+                    return;
+                }
+
                 string ext = fi.Extension.ToLowerInvariant();
                 string mime = ext == ".webm" ? "video/webm" : ext == ".mov" ? "video/quicktime" : "video/mp4";
 
@@ -126,18 +161,40 @@ namespace AuraPlay
 
                 if (!string.IsNullOrEmpty(rangeHeader) && rangeHeader.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase))
                 {
-                    string[] parts = rangeHeader.Substring(6).Split('-');
+                    string spec = rangeHeader.Substring(6).Split(',')[0].Trim();
+                    string[] parts = spec.Split('-');
                     long start = 0;
-                    long.TryParse(parts[0], out start);
                     long end = total - 1;
-                    bool openEnded = !(parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[1]));
-                    if (!openEnded)
-                        long.TryParse(parts[1], out end);
-                    else if (total > 4L * 1024 * 1024)
-                        end = Math.Min(total - 1, start + 4L * 1024 * 1024 - 1);
+                    bool hasStart = parts.Length > 0 && !string.IsNullOrWhiteSpace(parts[0]);
+                    bool hasEnd = parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[1]);
+
+                    if (hasStart)
+                    {
+                        long.TryParse(parts[0], out start);
+                        if (hasEnd)
+                            long.TryParse(parts[1], out end);
+                        else if (total > 2L * 1024 * 1024)
+                            end = Math.Min(total - 1, start + 2L * 1024 * 1024 - 1);
+                    }
+                    else if (hasEnd)
+                    {
+                        long suffix = 0;
+                        long.TryParse(parts[1], out suffix);
+                        start = Math.Max(0, total - Math.Max(1, suffix));
+                        end = total - 1;
+                    }
+
                     if (start < 0) start = 0;
+                    if (start >= total)
+                    {
+                        e.Response = core.Environment.CreateWebResourceResponse(
+                            Stream.Null, 416, "Range Not Satisfiable",
+                            "Content-Range: bytes */" + total + "\r\nAccess-Control-Allow-Origin: *");
+                        return;
+                    }
                     if (end >= total) end = total - 1;
-                    long len = Math.Max(0, end - start + 1);
+                    if (end < start) end = start;
+                    long len = end - start + 1;
 
                     var stream = new RangeFileStream(filePath, start, len);
                     string headers = "Content-Type: " + mime + "\r\nAccept-Ranges: bytes\r\nContent-Length: " + len
