@@ -30,13 +30,9 @@ namespace AuraPlay
 
         private int ScaleDpi(int logicalPx)
         {
-            float dpi = 96f;
-            try
-            {
-                if (IsHandleCreated && DeviceDpi > 0) dpi = DeviceDpi;
-                else using (var g = Graphics.FromHwnd(IntPtr.Zero)) dpi = g.DpiX;
-            }
-            catch { }
+            // Use native Win32 GetDpiForWindow (Per-Monitor V2 accurate!) instead of .NET 4.8 Form.DeviceDpi
+            // which silently returns 96 after handle creation and under-scales dynamic height at 125%/150% DPI!
+            float dpi = NativeWin32.GetWindowDpi(IsHandleCreated ? Handle : IntPtr.Zero);
             return (int)Math.Round(logicalPx * (dpi / 96f));
         }
 
@@ -151,15 +147,18 @@ namespace AuraPlay
 
         public void SetCompactHeight(int logicalHeight)
         {
-            int clamped = ScaleDpi(Math.Max(104, Math.Min(210, logicalHeight)));
+            int clamped = ScaleDpi(Math.Max(104, Math.Min(240, logicalHeight)));
             if (Height == clamped) return;
 
             // Anchor bottom edge cleanly when near the bottom of the screen!
             // Single atomic SetBounds prevents 1-frame vertical jump during smooth hover expand/collapse.
             var wa = Screen.FromControl(this).WorkingArea;
-            bool nearBottom = Math.Abs(Bottom - (wa.Bottom - 18)) < 56 || Bottom >= wa.Bottom - 44;
+            int margin = ScaleDpi(18);
+            bool nearBottom = Math.Abs(Bottom - (wa.Bottom - margin)) < ScaleDpi(56) || Bottom >= wa.Bottom - ScaleDpi(44);
             int delta = clamped - Height;
-            int nextTop = nearBottom ? Math.Max(wa.Top + 12, Top - delta) : Top;
+            int nextTop = nearBottom ? Math.Max(wa.Top + ScaleDpi(12), Top - delta) : Top;
+            if (nextTop + clamped > wa.Bottom - ScaleDpi(6))
+                nextTop = Math.Max(wa.Top + ScaleDpi(6), wa.Bottom - clamped - ScaleDpi(6));
             _suppressSave = true;
             try
             {

@@ -48,6 +48,8 @@ namespace AuraPlay
         private long _trackSwitchedAtUtcMs;
         private long _lastSeekSentUtcMs;
         private long _lastSeekTargetMs;
+        private bool _cachedArtIsPlaceholder;
+        private long _lastArtRetryMs;
 
         public bool IsSwitchingTrack => Volatile.Read(ref _autoPlayBusy) != 0;
 
@@ -1195,9 +1197,15 @@ namespace AuraPlay
                     {
                         lock (_artLock)
                         {
-                            if (key != _lastTrackKey || string.IsNullOrEmpty(_cachedArtworkUrl))
+                            long nowArtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                            bool isNewKey = key != _lastTrackKey;
+                            bool needArtRefresh = isNewKey
+                                || string.IsNullOrEmpty(_cachedArtworkUrl)
+                                || (_cachedArtIsPlaceholder && (nowArtMs - _lastArtRetryMs) >= 1200);
+                            if (needArtRefresh)
                             {
                                 _lastTrackKey = key;
+                                _lastArtRetryMs = nowArtMs;
                                 string artFile = Path.Combine(AppPaths.CacheDir, "art_" + key + ".png");
                                 bool saved = false;
 
@@ -1219,9 +1227,14 @@ namespace AuraPlay
                                                     {
                                                         dr.ReadBytes(bytes);
                                                     }
-                                                    File.WriteAllBytes(artFile, bytes);
-                                                    _cachedArtworkUrl = "https://cache.auraplay.local/art_" + key + ".png?v=" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                                                    _cachedPalette = ExtractPalette(bytes);
+                                                    bool tinyPlaceholder = bytes.Length < 4500;
+                                                    if (!tinyPlaceholder || isNewKey || string.IsNullOrEmpty(_cachedArtworkUrl))
+                                                    {
+                                                        File.WriteAllBytes(artFile, bytes);
+                                                        _cachedArtworkUrl = "https://cache.auraplay.local/art_" + key + ".png?v=" + nowArtMs;
+                                                        _cachedPalette = ExtractPalette(bytes);
+                                                    }
+                                                    _cachedArtIsPlaceholder = tinyPlaceholder;
                                                     saved = true;
                                                 }
                                             }
@@ -1230,17 +1243,20 @@ namespace AuraPlay
                                     catch { }
                                 }
 
-                                if (!saved)
+                                if (!saved && isNewKey)
                                 {
                                     if (File.Exists(artFile))
                                     {
+                                        byte[] existingBytes = File.ReadAllBytes(artFile);
                                         _cachedArtworkUrl = "https://cache.auraplay.local/art_" + key + ".png";
-                                        try { _cachedPalette = ExtractPalette(File.ReadAllBytes(artFile)); } catch { }
+                                        _cachedArtIsPlaceholder = existingBytes.Length < 4500;
+                                        try { _cachedPalette = ExtractPalette(existingBytes); } catch { }
                                     }
                                     else
                                     {
                                         _cachedArtworkUrl = "";
                                         _cachedPalette = new PaletteDto();
+                                        _cachedArtIsPlaceholder = true;
                                     }
                                 }
                             }
@@ -1341,13 +1357,41 @@ namespace AuraPlay
         public bool NextTrack(string sourceFilter) => RunSessionCmd(sourceFilter, s => WaitWinRT(s.TrySkipNextAsync(), 1500));
         public bool PreviousTrack(string sourceFilter) => RunSessionCmd(sourceFilter, s => WaitWinRT(s.TrySkipPreviousAsync(), 1500));
 
+        public void NotifySeekPending(long positionMs)
+        {
+            Interlocked.Exchange(ref _lastSeekTargetMs, Math.Max(0, positionMs));
+            Interlocked.Exchange(ref _lastSeekSentUtcMs, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        }
+
+        public void ClearSeekGuard()
+        {
+            Interlocked.Exchange(ref _lastSeekSentUtcMs, 0);
+        }
+
         public bool SeekMs(string sourceFilter, long positionMs)
         {
             long target = Math.Max(0, positionMs);
-            Interlocked.Exchange(ref _lastSeekTargetMs, target);
-            Interlocked.Exchange(ref _lastSeekSentUtcMs, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-            long ticks = target * TimeSpan.TicksPerMillisecond;
-            return RunSessionCmd(sourceFilter, s => WaitWinRT(s.TryChangePlaybackPositionAsync(ticks), 1500));
+            NotifySeekPending(target);
+            return RunSessionCmd(sourceFilter, s =>
+            {
+                long clamped = target;
+                try
+                {
+                    var tl = s.GetTimelineProperties();
+                    if (tl != null)
+                    {
+                        long minMs = Math.Max(0, (long)tl.MinSeekTime.TotalMilliseconds);
+                        long maxMs = (long)tl.MaxSeekTime.TotalMilliseconds;
+                        long endMs = (long)tl.EndTime.TotalMilliseconds;
+                        long ceilMs = maxMs > 1000 ? maxMs : (endMs > 1500 ? endMs - 1200 : 0);
+                        if (clamped < minMs) clamped = minMs;
+                        if (ceilMs > minMs && clamped > ceilMs) clamped = ceilMs;
+                    }
+                }
+                catch { }
+                long ticks = clamped * TimeSpan.TicksPerMillisecond;
+                return WaitWinRT(s.TryChangePlaybackPositionAsync(ticks), 1500);
+            });
         }
 
         public bool ToggleShuffle(string sourceFilter, bool currentShuffle)

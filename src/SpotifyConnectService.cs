@@ -413,6 +413,65 @@ namespace AuraPlay
             catch { return false; }
         }
 
+        public bool TrySeek(long positionMs)
+        {
+            if (!IsConnected) return false;
+            try
+            {
+                string token = EnsureAccessToken();
+                if (string.IsNullOrEmpty(token)) return false;
+                long pos = Math.Max(0, positionMs);
+                int status;
+                HttpRequest("PUT", "https://api.spotify.com/v1/me/player/seek?position_ms=" + pos, token, null, null, out status);
+                if (status == 204 || status == 200 || status == 202) return true;
+                if (status == 404)
+                {
+                    string devId = FindDesktopDeviceId(token);
+                    if (!string.IsNullOrEmpty(devId))
+                    {
+                        HttpRequest("PUT", "https://api.spotify.com/v1/me/player/seek?position_ms=" + pos + "&device_id=" + Uri.EscapeDataString(devId), token, null, null, out status);
+                        return status == 204 || status == 200 || status == 202;
+                    }
+                }
+                return false;
+            }
+            catch { return false; }
+        }
+
+        public bool TryNextTrack()
+        {
+            return TryPostPlayerAction("https://api.spotify.com/v1/me/player/next");
+        }
+
+        public bool TryPreviousTrack()
+        {
+            return TryPostPlayerAction("https://api.spotify.com/v1/me/player/previous");
+        }
+
+        private bool TryPostPlayerAction(string endpoint)
+        {
+            if (!IsConnected) return false;
+            try
+            {
+                string token = EnsureAccessToken();
+                if (string.IsNullOrEmpty(token)) return false;
+                int status;
+                HttpRequest("POST", endpoint, token, null, null, out status);
+                if (status == 204 || status == 200 || status == 202) return true;
+                if (status == 404)
+                {
+                    string devId = FindDesktopDeviceId(token);
+                    if (!string.IsNullOrEmpty(devId))
+                    {
+                        HttpRequest("POST", endpoint + "?device_id=" + Uri.EscapeDataString(devId), token, null, null, out status);
+                        return status == 204 || status == 200 || status == 202;
+                    }
+                }
+                return false;
+            }
+            catch { return false; }
+        }
+
         public List<SearchPlaylistDto> GetUserPlaylists()
         {
             var list = new List<SearchPlaylistDto>();

@@ -61,13 +61,14 @@
   let settings = { miniAlwaysOnTop: true, wallpaperEnabled: false, lyricOffsetMs: 0, colorTheme: 'theme', vibeMode: 'auto', showLyrics: true, language: 'en' };
   const isVi = () => settings.language === 'vi';
   const COMPACT_H = 118;
-  const EXPANDED_H = 172;
+  const EXPANDED_H = 176;
   let drawerOpen = false;
   let drawerPinned = false;
   let hoverOpenTimer = 0;
   let hoverCloseTimer = 0;
   let closeHideTimer = 0;
   let pointerInsideCard = false;
+  let lastTrackSkipMs = 0;
   let lastSubText = '';
   let lastLyricIdx = -2;
   let lastTitleText = '';
@@ -429,14 +430,7 @@
     }, 240);
   }
 
-  // Cursor spotlight tracking + smooth hover-bottom pop-out utility drawer!
-  elCard.addEventListener('pointerenter', () => {
-    pointerInsideCard = true;
-    if (hoverCloseTimer) { clearTimeout(hoverCloseTimer); hoverCloseTimer = 0; }
-  });
-
-  elCard.addEventListener('pointermove', (e) => {
-    pointerInsideCard = true;
+  const checkBottomRimHover = (e) => {
     const r = elCard.getBoundingClientRect();
     const localY = e.clientY - r.top;
     elCard.style.setProperty('--mx', (e.clientX - r.left).toFixed(1) + 'px');
@@ -447,25 +441,42 @@
       return;
     }
 
-    // Hover bottom zone of compact card -> spring pop-out utility drawer!
-    if (localY >= r.height - 46) {
+    // Trigger bottom pop-out on the lower rim (<28px from bottom) AND never while interacting
+    // with the seek bar or playback controls so the card NEVER jumps out from under your mouse mid-click!
+    const onInteractive = !!(e.target && e.target.closest && e.target.closest('.mini-progress, .mini-controls, .mini-top-tools'));
+    if (!isSeeking && !isDraggingMiniVol && !onInteractive && localY >= r.height - 28) {
       if (!hoverOpenTimer) {
         hoverOpenTimer = setTimeout(() => {
           hoverOpenTimer = 0;
-          if (pointerInsideCard && !drawerOpen) setDrawerOpen(true);
-        }, 85);
+          if (pointerInsideCard && !drawerOpen && !isSeeking && !isDraggingMiniVol) setDrawerOpen(true);
+        }, 90);
       }
     } else if (hoverOpenTimer) {
       clearTimeout(hoverOpenTimer);
       hoverOpenTimer = 0;
     }
+  };
+
+  // Cursor spotlight tracking + smooth hover-bottom pop-out utility drawer!
+  elCard.addEventListener('pointerenter', (e) => {
+    pointerInsideCard = true;
+    if (hoverCloseTimer) { clearTimeout(hoverCloseTimer); hoverCloseTimer = 0; }
+    checkBottomRimHover(e);
   });
 
-  elCard.addEventListener('pointerleave', () => {
+  elCard.addEventListener('pointermove', (e) => {
+    pointerInsideCard = true;
+    checkBottomRimHover(e);
+  });
+
+  const handlePointerExit = () => {
     pointerInsideCard = false;
     if (hoverOpenTimer) { clearTimeout(hoverOpenTimer); hoverOpenTimer = 0; }
     scheduleHoverClose();
-  });
+  };
+  elCard.addEventListener('pointerleave', handlePointerExit);
+  document.addEventListener('mouseleave', handlePointerExit);
+  window.addEventListener('blur', handlePointerExit);
 
   function stepMiniVolume(delta) {
     const cur = state.muted ? 0 : (state.volume ?? 100);
@@ -524,9 +535,21 @@
   });
 
   $('miniArtWrap').addEventListener('dblclick', () => post({ type: 'switchToStage' }));
-  $('btnPrev').addEventListener('click', () => { seekSettleUntil = 0; post({ type: 'prev' }); });
+  $('btnPrev').addEventListener('click', () => {
+    const now = performance.now();
+    if (now - lastTrackSkipMs < 220) return;
+    lastTrackSkipMs = now;
+    seekSettleUntil = 0;
+    post({ type: 'prev' });
+  });
   $('btnPlayPause').addEventListener('click', () => post({ type: 'playPause' }));
-  $('btnNext').addEventListener('click', () => { seekSettleUntil = 0; post({ type: 'next' }); });
+  $('btnNext').addEventListener('click', () => {
+    const now = performance.now();
+    if (now - lastTrackSkipMs < 220) return;
+    lastTrackSkipMs = now;
+    seekSettleUntil = 0;
+    post({ type: 'next' });
+  });
   $('btnExpand').addEventListener('click', () => post({ type: 'switchToStage' }));
 
   elBtnPin.addEventListener('click', () => {
@@ -568,37 +591,46 @@
   });
 
   const previewSeekAt = (e) => {
-    if (!state.durationMs) return;
+    if (!state.durationMs) return false;
     const rect = elProgress.getBoundingClientRect();
+    if (!rect || rect.width <= 10) return false;
     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    seekPreviewMs = Math.round(ratio * state.durationMs);
-    applyMiniProgress(ratio);
+    const maxSeek = Math.max(0, state.durationMs - 1000);
+    seekPreviewMs = Math.min(maxSeek, Math.round(ratio * state.durationMs));
+    applyMiniProgress(state.durationMs > 0 ? (seekPreviewMs / state.durationMs) : ratio);
     const eStr = formatTime(seekPreviewMs);
     if (eStr !== lastElapsedStr) { lastElapsedStr = eStr; elElapsed.textContent = eStr; }
     updateMiniLyric(seekPreviewMs, true);
+    return true;
   };
   elProgress.addEventListener('pointerdown', (e) => {
-    if (!state.durationMs) return;
+    if (e.button !== 0 || !state.durationMs) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (hoverOpenTimer) { clearTimeout(hoverOpenTimer); hoverOpenTimer = 0; }
     isSeeking = true;
-    previewSeekAt(e);
+    try { elProgress.setPointerCapture(e.pointerId); } catch {}
+    if (!previewSeekAt(e)) { isSeeking = false; return; }
     const move = (ev) => previewSeekAt(ev);
-    const commit = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', commit);
-      window.removeEventListener('pointercancel', commit);
+    const commit = (ev) => {
+      elProgress.removeEventListener('pointermove', move);
+      elProgress.removeEventListener('pointerup', commit);
+      elProgress.removeEventListener('pointercancel', commit);
+      try { if (elProgress.hasPointerCapture(e.pointerId)) elProgress.releasePointerCapture(e.pointerId); } catch {}
+      if (ev && ev.type === 'pointerup') previewSeekAt(ev);
       isSeeking = false;
       state.positionMs = seekPreviewMs;
       state.updatedAtMs = Date.now();
       clockAnchorPosMs = seekPreviewMs;
       clockAnchorPerfMs = performance.now();
-      seekSettleUntil = performance.now() + 800;
+      seekSettleUntil = performance.now() + 950;
       post({ type: 'seek', positionMs: seekPreviewMs });
       updateMiniLyric(seekPreviewMs, true);
       if (!pointerInsideCard) scheduleHoverClose();
     };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', commit);
-    window.addEventListener('pointercancel', commit);
+    elProgress.addEventListener('pointermove', move);
+    elProgress.addEventListener('pointerup', commit);
+    elProgress.addEventListener('pointercancel', commit);
   });
 
   function applyTick(t) {

@@ -491,6 +491,19 @@ namespace AuraPlay
                 }
             }
 
+            {
+                using (var probeForm = new Form { ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None, Size = new Size(100, 100) })
+                {
+                    var h = probeForm.Handle;
+                    float winDpi = NativeWin32.GetWindowDpi(h);
+                    float sysDpi = NativeWin32.GetWindowDpi(IntPtr.Zero);
+                    int scaled172 = (int)Math.Round(172 * (winDpi / 96f));
+                    bool dpiOk = Math.Abs(winDpi - sysDpi) < 1f && winDpi >= 96f && scaled172 >= 172;
+                    check("Per-Monitor V2 Win32 DPI Scaling (GetDpiForWindow)", dpiOk,
+                        string.Format("winDpi={0:F0} sysDpi={1:F0} expandedH(172)={2}px", winDpi, sysDpi, scaled172));
+                }
+            }
+
             Console.WriteLine(string.Format("=== Result: {0} passed, {1} failed ===", pass, fail));
             return fail == 0 ? 0 : 1;
         }
@@ -555,6 +568,7 @@ namespace AuraPlay
         private long _lastVolumeWriteMs;
         private int _pendingSpotifyVol = -1;
         private int _pendingConnectVol = -1;
+        private long _pendingSeekMs = -1;
         private readonly float[] _audioBands = new float[16];
         private readonly double[] _audioBandsRounded = new double[16];
         private int _audioIdleTicks;
@@ -1168,10 +1182,12 @@ namespace AuraPlay
                         break;
 
                     case "next":
+                        _spotify.ClearSeekGuard();
                         Task.Run(() =>
                         {
-                            _spotify.NextTrack(filter);
-                            Thread.Sleep(200);
+                            bool ok = _connect.IsConnected && _connect.TryNextTrack();
+                            if (!ok) _spotify.NextTrack(filter);
+                            Thread.Sleep(220);
                             RunOnUi(PollSpotifyAsync);
                             Thread.Sleep(420);
                             RunOnUi(PollSpotifyAsync);
@@ -1179,10 +1195,12 @@ namespace AuraPlay
                         break;
 
                     case "prev":
+                        _spotify.ClearSeekGuard();
                         Task.Run(() =>
                         {
-                            _spotify.PreviousTrack(filter);
-                            Thread.Sleep(200);
+                            bool ok = _connect.IsConnected && _connect.TryPreviousTrack();
+                            if (!ok) _spotify.PreviousTrack(filter);
+                            Thread.Sleep(220);
                             RunOnUi(PollSpotifyAsync);
                             Thread.Sleep(420);
                             RunOnUi(PollSpotifyAsync);
@@ -1192,15 +1210,34 @@ namespace AuraPlay
                     case "seek":
                         if (msg.ContainsKey("positionMs"))
                         {
-                            long pos = Convert.ToInt64(msg["positionMs"]);
-                            Task.Run(() =>
+                            long pos = Math.Max(0, Convert.ToInt64(msg["positionMs"]));
+                            if (_currentState != null && _currentState.durationMs > 1500 && pos > _currentState.durationMs - 1000)
+                                pos = _currentState.durationMs - 1000;
+                            _spotify.NotifySeekPending(pos);
+                            long prevPending = Interlocked.Exchange(ref _pendingSeekMs, pos);
+                            if (prevPending < 0)
                             {
-                                _spotify.SeekMs(filter, pos);
-                                Thread.Sleep(240);
-                                RunOnUi(PollSpotifyAsync);
-                                Thread.Sleep(380);
-                                RunOnUi(PollSpotifyAsync);
-                            });
+                                Task.Run(() =>
+                                {
+                                    while (true)
+                                    {
+                                        long target = Interlocked.Exchange(ref _pendingSeekMs, -1);
+                                        if (target < 0) break;
+                                        _spotify.NotifySeekPending(target);
+                                        bool ok = _connect.IsConnected && _connect.TrySeek(target);
+                                        if (!ok) _spotify.SeekMs(filter, target);
+                                        Thread.Sleep(80);
+                                        if (Volatile.Read(ref _pendingSeekMs) >= 0) continue;
+                                        Thread.Sleep(180);
+                                        if (Volatile.Read(ref _pendingSeekMs) >= 0) continue;
+                                        RunOnUi(PollSpotifyAsync);
+                                        Thread.Sleep(380);
+                                        if (Volatile.Read(ref _pendingSeekMs) >= 0) continue;
+                                        RunOnUi(PollSpotifyAsync);
+                                        break;
+                                    }
+                                });
+                            }
                         }
                         break;
 

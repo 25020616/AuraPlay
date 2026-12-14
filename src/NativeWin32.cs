@@ -99,6 +99,29 @@ namespace AuraPlay
         [DllImport("user32.dll")]
         public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
 
+        [DllImport("user32.dll")]
+        private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+        public static float GetWindowDpi(IntPtr hwnd)
+        {
+            try
+            {
+                if (hwnd != IntPtr.Zero)
+                {
+                    uint d = GetDpiForWindow(hwnd);
+                    if (d >= 72 && d <= 480) return d;
+                }
+            }
+            catch { }
+            try
+            {
+                using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero))
+                    if (g.DpiX >= 72f) return g.DpiX;
+            }
+            catch { }
+            return 96f;
+        }
+
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern IntPtr FindWindowW(string lpClassName, string lpWindowName);
 

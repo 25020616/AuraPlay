@@ -334,10 +334,11 @@ button { cursor: pointer; }
 }
 
 .mini-progress {
-  height: 10px;
+  height: 14px;
   display: flex;
   align-items: center;
   cursor: pointer;
+  touch-action: none;
 }
 
 .mini-progress-bg {
