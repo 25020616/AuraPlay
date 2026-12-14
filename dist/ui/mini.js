@@ -91,6 +91,7 @@
     elVolNum.textContent = eff + '%';
     elVolNum.classList.toggle('is-boost', isBoost);
     $('btnMute')?.classList.toggle('is-muted', !!muted || eff === 0);
+    $('btnVolUp')?.classList.toggle('is-boost', isBoost);
   }
   syncMiniVolUi(100, false);
   elVolNum.addEventListener('dblclick', () => {
@@ -317,11 +318,10 @@
     elCard.style.setProperty('--my', (e.clientY - r.top).toFixed(1) + 'px');
   });
 
-  // Mouse-wheel Spotify volume directly on Mini-Player card! (0..200% Boost)
-  elCard.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    const delta = e.deltaY < 0 ? 5 : -5;
-    const nextVol = Math.max(0, Math.min(200, (state.muted ? 0 : (state.volume ?? 100)) + delta));
+  function stepMiniVolume(delta) {
+    const cur = state.muted ? 0 : (state.volume ?? 100);
+    let nextVol = Math.max(0, Math.min(200, cur + delta));
+    if ((cur < 100 && nextVol > 100) || (cur > 100 && nextVol < 100)) nextVol = 100;
     state.volume = nextVol;
     state.muted = nextVol === 0;
     syncMiniVolUi(nextVol, state.muted);
@@ -330,7 +330,43 @@
       : (isVi() ? `Âm lượng Spotify: ${nextVol}%` : `Spotify Volume: ${nextVol}%`);
     volToastUntil = Date.now() + 1250;
     post({ type: 'setVolume', volume: nextVol });
+  }
+
+  // Mouse-wheel Spotify volume directly on Mini-Player card! (0..200% Boost)
+  elCard.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    stepMiniVolume(e.deltaY < 0 ? 5 : -5);
   }, { passive: false });
+
+  function bindVolStepButton(btn, delta) {
+    if (!btn) return;
+    let holdTimer = 0;
+    let repeatTimer = 0;
+    let didHold = false;
+    const stopHold = () => {
+      if (holdTimer) { clearTimeout(holdTimer); holdTimer = 0; }
+      if (repeatTimer) { clearInterval(repeatTimer); repeatTimer = 0; }
+    };
+    btn.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      didHold = false;
+      stopHold();
+      holdTimer = setTimeout(() => {
+        didHold = true;
+        stepMiniVolume(delta);
+        repeatTimer = setInterval(() => stepMiniVolume(delta), 110);
+      }, 360);
+    });
+    btn.addEventListener('pointerup', stopHold);
+    btn.addEventListener('pointerleave', stopHold);
+    btn.addEventListener('pointercancel', stopHold);
+    btn.addEventListener('click', () => {
+      if (didHold) { didHold = false; return; }
+      stepMiniVolume(delta);
+    });
+  }
+  bindVolStepButton($('btnVolDown'), -5);
+  bindVolStepButton($('btnVolUp'), 5);
 
   elCard.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;

@@ -317,7 +317,7 @@ button { cursor: pointer; }
 .mini-bottom-row {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 7px;
 }
 
 .mini-progress-wrap {
@@ -418,9 +418,35 @@ body.is-playing .progress-comet,
 .mini-controls {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   flex-shrink: 0;
 }
+
+.mini-vol-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.mini-vol-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  transition: background 150ms, color 150ms, transform 140ms var(--spring);
+}
+
+.mini-vol-btn svg { width: 12.5px; height: 12.5px; }
+.mini-vol-btn:hover { background: rgba(186, 214, 255, 0.16); color: #fff; transform: scale(1.08); }
+.mini-vol-btn:active { transform: scale(0.88); }
+.mini-vol-btn.is-boost { color: #fcd34d; }
 
 .mini-ctrl-btn {
   width: 28px;
