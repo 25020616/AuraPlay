@@ -49,13 +49,13 @@ button { cursor: pointer; }
   position: relative;
   width: 100%;
   height: 100%;
-  padding: 13px 15px 12px;
+  padding: 13px 15px 13px;
   border-radius: 26px;
   border: 1.25px solid color-mix(in srgb, var(--aura-accent) 34%, rgba(255, 255, 255, 0.22));
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: center;
+  gap: 0;
   background: linear-gradient(
     148deg,
     color-mix(in srgb, var(--aura-secondary) 78%, #18181c) 0%,
@@ -68,6 +68,11 @@ button { cursor: pointer; }
   cursor: grab;
   overflow: hidden;
   transition: background 520ms var(--ease), border-color 420ms var(--ease);
+}
+
+.mini-card.has-drawer {
+  justify-content: flex-start;
+  padding: 14px 15px 14px;
 }
 
 .mini-card:active { cursor: grabbing; }
@@ -317,7 +322,7 @@ button { cursor: pointer; }
 .mini-bottom-row {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 11px;
 }
 
 .mini-progress-wrap {
@@ -418,35 +423,9 @@ body.is-playing .progress-comet,
 .mini-controls {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
   flex-shrink: 0;
 }
-
-.mini-vol-step {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  padding: 2px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid var(--line);
-  flex-shrink: 0;
-}
-
-.mini-vol-btn {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  color: var(--muted);
-  transition: background 150ms, color 150ms, transform 140ms var(--spring);
-}
-
-.mini-vol-btn svg { width: 12.5px; height: 12.5px; }
-.mini-vol-btn:hover { background: rgba(186, 214, 255, 0.16); color: #fff; transform: scale(1.08); }
-.mini-vol-btn:active { transform: scale(0.88); }
-.mini-vol-btn.is-boost { color: #fcd34d; }
 
 .mini-ctrl-btn {
   width: 28px;
@@ -489,20 +468,95 @@ body.is-playing .progress-comet,
 body.is-playing .mini-play-btn .icon-play { opacity: 0; transform: scale(0.45) rotate(45deg); }
 body.is-playing .mini-play-btn .icon-pause { opacity: 1; transform: scale(1) rotate(0deg); }
 
-/* Optional Utility Drawer */
+/* Subtle bottom hover affordance pill (hints hover-to-expand drawer!) */
+.mini-hover-pill {
+  position: absolute;
+  left: 50%;
+  bottom: 5px;
+  width: 28px;
+  height: 2.5px;
+  border-radius: 999px;
+  transform: translateX(-50%);
+  background: color-mix(in srgb, var(--aura-accent) 32%, rgba(255, 255, 255, 0.2));
+  opacity: 0.45;
+  pointer-events: none;
+  transition: opacity 180ms var(--ease), width 200ms var(--spring), background 200ms;
+}
+
+.mini-card:hover .mini-hover-pill {
+  opacity: 0.9;
+  width: 40px;
+  background: color-mix(in srgb, var(--aura-accent) 68%, white);
+}
+
+.mini-card.has-drawer .mini-hover-pill {
+  opacity: 0;
+}
+
+/* Hover / Pin Utility Drawer with Spring Pop-Out Animation */
 .mini-drawer {
   position: relative;
   z-index: 1;
-  padding-top: 9px;
+  margin-top: 12px;
+  padding-top: 11px;
   border-top: 1px solid var(--line);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
+  opacity: 0;
+  transform: translate3d(0, -10px, 0) scale(0.95);
+  transform-origin: top center;
+  will-change: transform, opacity;
+  transition: opacity 180ms var(--ease), transform 290ms var(--spring);
 }
 
-.drawer-vol { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+.mini-drawer.is-open {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.mini-drawer.is-open .drawer-vol {
+  animation: drawer-item-pop 280ms var(--spring) both;
+}
+
+.mini-drawer.is-open .drawer-actions {
+  animation: drawer-item-pop 310ms var(--spring) 35ms both;
+}
+
+@keyframes drawer-item-pop {
+  0%   { opacity: 0; transform: translate3d(0, -7px, 0) scale(0.94); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+.drawer-vol {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.drawer-step-btn {
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--line);
+  transition: background 150ms, color 150ms, border-color 150ms, transform 140ms var(--spring);
+}
+
+.drawer-step-btn svg { width: 10.5px; height: 10.5px; }
+.drawer-step-btn:hover { color: #fff; background: rgba(186, 214, 255, 0.18); border-color: color-mix(in srgb, var(--aura-accent) 45%, white); transform: scale(1.08); }
+.drawer-step-btn:active { transform: scale(0.88); }
+.drawer-step-btn.is-boost { color: #fcd34d; border-color: rgba(251, 191, 36, 0.45); background: rgba(245, 158, 11, 0.16); }
+
 .drawer-vol .vol-icon-muted { display: none; }
+.drawer-vol .vol-mute-btn { width: 24px; height: 24px; flex-shrink: 0; }
 .drawer-vol .vol-mute-btn.is-muted { color: #fda4af; background: rgba(244, 63, 94, 0.16); }
 .drawer-vol .vol-mute-btn.is-muted .vol-icon-on { display: none; }
 .drawer-vol .vol-mute-btn.is-muted .vol-icon-muted { display: block; }
@@ -511,7 +565,7 @@ body.is-playing .mini-play-btn .icon-pause { opacity: 1; transform: scale(1) rot
   appearance: none;
   flex: 1;
   width: 100%;
-  min-width: 48px;
+  min-width: 56px;
   height: 5px;
   border-radius: 999px;
   cursor: pointer;
@@ -556,7 +610,7 @@ body.is-playing .mini-play-btn .icon-pause { opacity: 1; transform: scale(1) rot
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5), 0 0 12px rgba(251, 146, 60, 0.85);
 }
 .drawer-vol input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.18); }
-.drawer-vol-num { font-family: var(--font-mono); font-size: 9.8px; font-weight: 600; color: var(--accent); width: 34px; text-align: right; flex-shrink: 0; cursor: pointer; transition: color 180ms ease; }
+.drawer-vol-num { font-family: var(--font-mono); font-size: 9.8px; font-weight: 600; color: var(--accent); width: 32px; text-align: right; flex-shrink: 0; cursor: pointer; transition: color 180ms ease; }
 .drawer-vol-num.is-boost { color: #fcd34d; text-shadow: 0 0 8px rgba(251, 146, 60, 0.65); }
 .drawer-actions { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
 
@@ -564,8 +618,8 @@ body.is-playing .mini-play-btn .icon-pause { opacity: 1; transform: scale(1) rot
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 25px;
-  padding: 0 8px;
+  height: 26px;
+  padding: 0 9px;
   border-radius: 999px;
   font-size: 10.4px;
   font-weight: 660;

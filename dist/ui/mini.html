@@ -82,27 +82,27 @@
               <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 6.5a1 1 0 1 1 2 0v11a1 1 0 1 1-2 0v-11ZM5 6.8a1 1 0 0 1 1.6-.82l7.8 5.2a1 1 0 0 1 0 1.64l-7.8 5.2A1 1 0 0 1 5 17.2V6.8Z"/></svg>
             </button>
           </div>
-
-          <div class="mini-vol-step" aria-label="Volume step controls">
-            <button class="mini-vol-btn" id="btnVolDown" type="button" title="Volume Down (-5%)" aria-label="Volume Down">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="10 6 5.5 9.5 2.5 9.5 2.5 14.5 5.5 14.5 10 18 10 6"/><line x1="15" y1="12" x2="21" y2="12"/></svg>
-            </button>
-            <button class="mini-vol-btn" id="btnVolUp" type="button" title="Volume Up (+5%)" aria-label="Volume Up">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="10 6 5.5 9.5 2.5 9.5 2.5 14.5 5.5 14.5 10 18 10 6"/><line x1="18" y1="9" x2="18" y2="15"/><line x1="15" y1="12" x2="21" y2="12"/></svg>
-            </button>
-          </div>
         </div>
       </div>
     </div>
 
-    <!-- Optional Everyday Utility Drawer (Volume + Wallpaper + Snap Bottom-Right) -->
+    <!-- Subtle bottom hover affordance hairline (pops out utility drawer on hover!) -->
+    <div class="mini-hover-pill" aria-hidden="true"></div>
+
+    <!-- Hover / Pin Utility Drawer (Volume +/- + 0..200% Slider + Wallpaper + Snap Bottom-Right) -->
     <div class="mini-drawer" id="miniDrawer" hidden>
       <div class="drawer-vol">
         <button class="mini-icon-btn vol-mute-btn" id="btnMute" type="button" title="Mute / Unmute" aria-label="Mute">
           <svg class="vol-icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>
           <svg class="vol-icon-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>
         </button>
+        <button class="drawer-step-btn" id="btnVolDown" type="button" title="Volume Down (-5%)" aria-label="Volume Down">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3.5" y1="8" x2="12.5" y2="8"/></svg>
+        </button>
         <input type="range" id="miniVol" min="0" max="200" value="100" aria-label="Spotify Volume (Up to 200% Boost)" />
+        <button class="drawer-step-btn" id="btnVolUp" type="button" title="Volume Up (+5%)" aria-label="Volume Up">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="8" y1="3.5" x2="8" y2="12.5"/><line x1="3.5" y1="8" x2="12.5" y2="8"/></svg>
+        </button>
         <span class="drawer-vol-num" id="miniVolNum" title="Double-click to reset to 100%">100%</span>
       </div>
       <div class="drawer-actions">

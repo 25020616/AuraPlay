@@ -46,6 +46,8 @@ namespace AuraPlay
         private long _cachedExtraRenderLatencyMs;
         private string _lastTimelineTrackKey = "";
         private long _trackSwitchedAtUtcMs;
+        private long _lastSeekSentUtcMs;
+        private long _lastSeekTargetMs;
 
         public bool IsSwitchingTrack => Volatile.Read(ref _autoPlayBusy) != 0;
 
@@ -1259,6 +1261,7 @@ namespace AuraPlay
                 {
                     _lastTimelineTrackKey = state.trackKey;
                     _trackSwitchedAtUtcMs = nowUtcMs;
+                    Interlocked.Exchange(ref _lastSeekSentUtcMs, 0);
                 }
                 if (timeline != null)
                 {
@@ -1275,13 +1278,32 @@ namespace AuraPlay
                         && lastUpdUtcMs > 0
                         && lastUpdUtcMs < (_trackSwitchedAtUtcMs - 450);
 
+                    // SMTC Seek Race Guard: Spotify Desktop takes ~200-500ms after TryChangePlaybackPositionAsync
+                    // to flush the new TimelineProperties. NEVER snap Mini/Stage backwards to the pre-seek timestamp!
+                    long seekSentMs = Interlocked.Read(ref _lastSeekSentUtcMs);
+                    bool stalePreSeekTimeline = seekSentMs > 0
+                        && (nowUtcMs - seekSentMs) < 950
+                        && lastUpdUtcMs > 0
+                        && lastUpdUtcMs < (seekSentMs - 120);
+
                     if (stalePreSwitchTimeline)
                     {
                         state.positionMs = 0;
                         state.durationMs = 0;
                     }
+                    else if (stalePreSeekTimeline)
+                    {
+                        long seekPos = Interlocked.Read(ref _lastSeekTargetMs);
+                        if (state.isPlaying) seekPos += Math.Max(0, nowUtcMs - seekSentMs);
+                        if (durMs > 0 && seekPos > durMs) seekPos = durMs;
+                        state.positionMs = Math.Max(0, seekPos);
+                        state.durationMs = durMs;
+                    }
                     else
                     {
+                        if (seekSentMs > 0 && (lastUpdUtcMs >= (seekSentMs - 120) || (nowUtcMs - seekSentMs) >= 950))
+                            Interlocked.Exchange(ref _lastSeekSentUtcMs, 0);
+
                         if (state.isPlaying && lastUpdUtcMs > 0)
                         {
                             double elapsed = (atomicNow - timeline.LastUpdatedTime).TotalMilliseconds;
@@ -1321,7 +1343,10 @@ namespace AuraPlay
 
         public bool SeekMs(string sourceFilter, long positionMs)
         {
-            long ticks = Math.Max(0, positionMs) * TimeSpan.TicksPerMillisecond;
+            long target = Math.Max(0, positionMs);
+            Interlocked.Exchange(ref _lastSeekTargetMs, target);
+            Interlocked.Exchange(ref _lastSeekSentUtcMs, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            long ticks = target * TimeSpan.TicksPerMillisecond;
             return RunSessionCmd(sourceFilter, s => WaitWinRT(s.TryChangePlaybackPositionAsync(ticks), 1500));
         }
 

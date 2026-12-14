@@ -155,14 +155,15 @@ namespace AuraPlay
             if (Height == clamped) return;
 
             // Anchor bottom edge cleanly when near the bottom of the screen!
+            // Single atomic SetBounds prevents 1-frame vertical jump during smooth hover expand/collapse.
             var wa = Screen.FromControl(this).WorkingArea;
-            bool nearBottom = Math.Abs(Bottom - (wa.Bottom - 18)) < 48 || Bottom >= wa.Bottom - 40;
+            bool nearBottom = Math.Abs(Bottom - (wa.Bottom - 18)) < 56 || Bottom >= wa.Bottom - 44;
             int delta = clamped - Height;
+            int nextTop = nearBottom ? Math.Max(wa.Top + 12, Top - delta) : Top;
             _suppressSave = true;
             try
             {
-                if (nearBottom) Top = Math.Max(wa.Top + 12, Top - delta);
-                Height = clamped;
+                SetBounds(Left, nextTop, Width, clamped);
             }
             finally
             {

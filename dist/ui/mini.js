@@ -60,8 +60,16 @@
 
   let settings = { miniAlwaysOnTop: true, wallpaperEnabled: false, lyricOffsetMs: 0, colorTheme: 'theme', vibeMode: 'auto', showLyrics: true, language: 'en' };
   const isVi = () => settings.language === 'vi';
+  const COMPACT_H = 118;
+  const EXPANDED_H = 172;
   let drawerOpen = false;
+  let drawerPinned = false;
+  let hoverOpenTimer = 0;
+  let hoverCloseTimer = 0;
+  let closeHideTimer = 0;
+  let pointerInsideCard = false;
   let lastSubText = '';
+  let lastLyricIdx = -2;
   let lastTitleText = '';
   let lastArtSrc = '';
   let liveOverridePalette = null;
@@ -71,6 +79,9 @@
   let clockAnchorPosMs = 0;
   let clockAnchorPerfMs = performance.now();
   let clockIsPlaying = false;
+  let isSeeking = false;
+  let seekPreviewMs = 0;
+  let seekSettleUntil = 0;
   let lastElapsedStr = '';
   let lastDurStr = '';
   let lastProgRatio = -1;
@@ -102,9 +113,23 @@
   });
 
   function syncMiniClock(posMs, updatedAtMs, isPlaying, forceSnap) {
+    if (isSeeking) return;
     const nowPerf = performance.now();
     const transit = (isPlaying && updatedAtMs) ? Math.max(0, Math.min(45, Date.now() - updatedAtMs)) : 0;
     const incoming = Math.max(0, (posMs || 0) + transit);
+
+    // During post-seek settle window, NEVER let a stale pre-seek SMTC tick snap the clock backwards!
+    if (!forceSnap && nowPerf < seekSettleUntil) {
+      const estSeek = getPosMs();
+      if (Math.abs(incoming - estSeek) > 1400) return;
+      // Spotify caught up to seek target -> lock tightly right away!
+      seekSettleUntil = 0;
+      clockAnchorPosMs = incoming;
+      clockAnchorPerfMs = nowPerf;
+      clockIsPlaying = !!isPlaying;
+      return;
+    }
+
     if (forceSnap || clockIsPlaying !== !!isPlaying) {
       clockAnchorPosMs = incoming;
       clockAnchorPerfMs = nowPerf;
@@ -113,11 +138,11 @@
     }
     const est = getPosMs();
     const diff = incoming - est;
-    if (Math.abs(diff) > 220) {
+    if (Math.abs(diff) > 150) {
       clockAnchorPosMs = incoming;
       clockAnchorPerfMs = nowPerf;
-    } else if (Math.abs(diff) > 18) {
-      clockAnchorPosMs = est + diff * 0.35;
+    } else if (Math.abs(diff) > 12) {
+      clockAnchorPosMs = est + diff * 0.48;
       clockAnchorPerfMs = nowPerf;
     }
   }
@@ -170,12 +195,77 @@
   }
 
   function getPosMs() {
+    if (isSeeking) return seekPreviewMs;
     let pos = clockAnchorPosMs;
     if (clockIsPlaying) {
       pos += Math.max(0, performance.now() - clockAnchorPerfMs);
     }
     if (state.durationMs > 0 && pos > state.durationMs) pos = state.durationMs;
     return pos;
+  }
+
+  function updateMiniLyric(pos, forceShow) {
+    if (Date.now() < volToastUntil && volToastText) {
+      setSubTextAnimated(volToastText, true);
+      return;
+    }
+    const hasSynced = settings.showLyrics !== false
+      && (state.isPlaying || isSeeking || forceShow)
+      && state.lyricsStatus === 'synced'
+      && Array.isArray(state.lyrics)
+      && state.lyrics.length > 0;
+
+    if (!hasSynced) {
+      lastLyricIdx = -2;
+      setSubTextAnimated(state.artist || (state.connected ? 'Spotify' : 'Spotify Desktop'), false);
+      return;
+    }
+
+    const perTrackOff = (state.trackKey && settings.trackOffsets && typeof settings.trackOffsets[state.trackKey] === 'number')
+      ? settings.trackOffsets[state.trackKey]
+      : (typeof settings.lyricOffsetMs === 'number' ? settings.lyricOffsetMs : 0);
+    const vocalLeadMs = state.wordSynced ? 75 : 20;
+    const effPos = Math.max(0, pos + perTrackOff + vocalLeadMs);
+
+    const lines = state.lyrics;
+    let idx = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].timeMs <= effPos) idx = i;
+      else break;
+    }
+    // Exact Stage-parity pre-cue so lines open crisply right on vocal onset (zero late lag!)
+    if (!isSeeking && idx + 1 < lines.length) {
+      const nextLn = lines[idx + 1];
+      const prevEnd = idx >= 0 ? (lines[idx].endMs || 0) : 0;
+      const prevFinished = idx < 0 || (prevEnd > 0 && prevEnd <= effPos) || (nextLn.timeMs - lines[idx].timeMs > 2200);
+      const preCueMs = prevFinished ? 140 : 50;
+      if (nextLn.timeMs <= effPos + preCueMs) idx = idx + 1;
+    }
+
+    if (idx < 0) {
+      lastLyricIdx = -1;
+      setSubTextAnimated(state.artist || 'Spotify', false);
+      return;
+    }
+
+    // Clear stale finished line during long instrumental breaks (matches Stage interlude behavior!)
+    const curLn = lines[idx];
+    const nxtLn = idx + 1 < lines.length ? lines[idx + 1] : null;
+    const isInterlude = curLn.endMs > curLn.timeMs
+      && effPos > curLn.endMs + 2200
+      && (!nxtLn || nxtLn.timeMs - effPos > 2500);
+    if (isInterlude) {
+      lastLyricIdx = -1;
+      setSubTextAnimated(state.artist || 'Spotify', false);
+      return;
+    }
+
+    const txt = (curLn.text || '').trim();
+    if (idx !== lastLyricIdx || txt !== lastSubText) {
+      lastLyricIdx = idx;
+      if (txt) setSubTextAnimated(txt, true);
+      else setSubTextAnimated(state.artist || 'Spotify', false);
+    }
   }
 
   // Smooth ping-pong marquee activator whenever text overflows its container
@@ -280,27 +370,8 @@
       }
     }
 
-    // Temporary volume HUD or live synced lyric line with smooth slide-in + auto marquee!
-    if (Date.now() < volToastUntil && volToastText) {
-      setSubTextAnimated(volToastText, true);
-    } else if (settings.showLyrics !== false && state.isPlaying && state.lyricsStatus === 'synced' && state.lyrics && state.lyrics.length) {
-      const perTrackOff = (state.trackKey && settings.trackOffsets && typeof settings.trackOffsets[state.trackKey] === 'number')
-        ? settings.trackOffsets[state.trackKey]
-        : (typeof settings.lyricOffsetMs === 'number' ? settings.lyricOffsetMs : 0);
-      const effPos = Math.max(0, pos + perTrackOff + (state.wordSynced ? 75 : 20));
-      let curText = '';
-      for (let i = 0; i < state.lyrics.length; i++) {
-        if (state.lyrics[i].timeMs <= effPos) curText = state.lyrics[i].text;
-        else break;
-      }
-      if (curText && curText.trim()) {
-        setSubTextAnimated(curText.trim(), true);
-      } else {
-        setSubTextAnimated(state.artist || 'Spotify', false);
-      }
-    } else {
-      setSubTextAnimated(state.artist || (state.connected ? 'Spotify' : 'Spotify Desktop'), false);
-    }
+    // Temporary volume HUD or 1:1 synced lyric line matching Stage timing
+    updateMiniLyric(pos, false);
 
     const nextMiniDelay = state.isPlaying ? 30 : 110;
     miniTimerId = setTimeout(() => {
@@ -311,11 +382,89 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) ensureMiniRaf(); });
   ensureMiniRaf();
 
-  // Cursor spotlight tracking + smooth native dragging anywhere on empty card
+  function setDrawerOpen(open) {
+    if (hoverOpenTimer) { clearTimeout(hoverOpenTimer); hoverOpenTimer = 0; }
+    if (hoverCloseTimer) { clearTimeout(hoverCloseTimer); hoverCloseTimer = 0; }
+
+    if (open) {
+      if (closeHideTimer) { clearTimeout(closeHideTimer); closeHideTimer = 0; }
+      const wasOpen = drawerOpen;
+      drawerOpen = true;
+      elDrawer.hidden = false;
+      elCard.classList.add('has-drawer');
+      elBtnDrawer.classList.toggle('is-active', drawerPinned);
+      if (!wasOpen) {
+        post({ type: 'setMiniHeight', height: EXPANDED_H });
+        elDrawer.classList.remove('is-open');
+        requestAnimationFrame(() => {
+          if (drawerOpen) elDrawer.classList.add('is-open');
+        });
+      } else {
+        elDrawer.classList.add('is-open');
+      }
+    } else {
+      if (!drawerOpen) return;
+      drawerOpen = false;
+      elDrawer.classList.remove('is-open');
+      elBtnDrawer.classList.remove('is-active');
+      if (closeHideTimer) clearTimeout(closeHideTimer);
+      closeHideTimer = setTimeout(() => {
+        closeHideTimer = 0;
+        if (drawerOpen) return;
+        elDrawer.hidden = true;
+        elCard.classList.remove('has-drawer');
+        post({ type: 'setMiniHeight', height: COMPACT_H });
+      }, 175);
+    }
+  }
+
+  function scheduleHoverClose() {
+    if (drawerPinned || isDraggingMiniVol || isSeeking || !drawerOpen) return;
+    if (hoverCloseTimer) clearTimeout(hoverCloseTimer);
+    hoverCloseTimer = setTimeout(() => {
+      hoverCloseTimer = 0;
+      if (!pointerInsideCard && !drawerPinned && !isDraggingMiniVol && !isSeeking) {
+        setDrawerOpen(false);
+      }
+    }, 240);
+  }
+
+  // Cursor spotlight tracking + smooth hover-bottom pop-out utility drawer!
+  elCard.addEventListener('pointerenter', () => {
+    pointerInsideCard = true;
+    if (hoverCloseTimer) { clearTimeout(hoverCloseTimer); hoverCloseTimer = 0; }
+  });
+
   elCard.addEventListener('pointermove', (e) => {
+    pointerInsideCard = true;
     const r = elCard.getBoundingClientRect();
+    const localY = e.clientY - r.top;
     elCard.style.setProperty('--mx', (e.clientX - r.left).toFixed(1) + 'px');
-    elCard.style.setProperty('--my', (e.clientY - r.top).toFixed(1) + 'px');
+    elCard.style.setProperty('--my', localY.toFixed(1) + 'px');
+
+    if (drawerOpen) {
+      if (hoverCloseTimer) { clearTimeout(hoverCloseTimer); hoverCloseTimer = 0; }
+      return;
+    }
+
+    // Hover bottom zone of compact card -> spring pop-out utility drawer!
+    if (localY >= r.height - 46) {
+      if (!hoverOpenTimer) {
+        hoverOpenTimer = setTimeout(() => {
+          hoverOpenTimer = 0;
+          if (pointerInsideCard && !drawerOpen) setDrawerOpen(true);
+        }, 85);
+      }
+    } else if (hoverOpenTimer) {
+      clearTimeout(hoverOpenTimer);
+      hoverOpenTimer = 0;
+    }
+  });
+
+  elCard.addEventListener('pointerleave', () => {
+    pointerInsideCard = false;
+    if (hoverOpenTimer) { clearTimeout(hoverOpenTimer); hoverOpenTimer = 0; }
+    scheduleHoverClose();
   });
 
   function stepMiniVolume(delta) {
@@ -375,9 +524,9 @@
   });
 
   $('miniArtWrap').addEventListener('dblclick', () => post({ type: 'switchToStage' }));
-  $('btnPrev').addEventListener('click', () => post({ type: 'prev' }));
+  $('btnPrev').addEventListener('click', () => { seekSettleUntil = 0; post({ type: 'prev' }); });
   $('btnPlayPause').addEventListener('click', () => post({ type: 'playPause' }));
-  $('btnNext').addEventListener('click', () => post({ type: 'next' }));
+  $('btnNext').addEventListener('click', () => { seekSettleUntil = 0; post({ type: 'next' }); });
   $('btnExpand').addEventListener('click', () => post({ type: 'switchToStage' }));
 
   elBtnPin.addEventListener('click', () => {
@@ -385,10 +534,8 @@
   });
 
   elBtnDrawer.addEventListener('click', () => {
-    drawerOpen = !drawerOpen;
-    elDrawer.hidden = !drawerOpen;
-    elBtnDrawer.classList.toggle('is-active', drawerOpen);
-    post({ type: 'setMiniHeight', height: drawerOpen ? 166 : 118 });
+    drawerPinned = !drawerPinned;
+    setDrawerOpen(drawerPinned);
   });
 
   elBtnWallpaper.addEventListener('click', () => {
@@ -404,8 +551,13 @@
     post({ type: 'toggleMute' });
   });
   elVol.addEventListener('pointerdown', () => { isDraggingMiniVol = true; });
-  window.addEventListener('pointerup', () => { isDraggingMiniVol = false; }, { passive: true });
-  window.addEventListener('pointercancel', () => { isDraggingMiniVol = false; }, { passive: true });
+  const endVolDrag = () => {
+    if (!isDraggingMiniVol) return;
+    isDraggingMiniVol = false;
+    if (!pointerInsideCard) scheduleHoverClose();
+  };
+  window.addEventListener('pointerup', endVolDrag, { passive: true });
+  window.addEventListener('pointercancel', endVolDrag, { passive: true });
   elVol.addEventListener('input', (e) => {
     let v = Math.max(0, Math.min(200, Number(e.target.value)));
     if (v >= 98 && v <= 102) v = 100;
@@ -415,23 +567,38 @@
     post({ type: 'setVolume', volume: v });
   });
 
-  const seekAt = (e) => {
+  const previewSeekAt = (e) => {
     if (!state.durationMs) return;
     const rect = elProgress.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const posMs = Math.round(ratio * state.durationMs);
-    state.positionMs = posMs;
-    state.updatedAtMs = Date.now();
-    syncMiniClock(posMs, state.updatedAtMs, state.isPlaying, true);
+    seekPreviewMs = Math.round(ratio * state.durationMs);
     applyMiniProgress(ratio);
-    post({ type: 'seek', positionMs: posMs });
+    const eStr = formatTime(seekPreviewMs);
+    if (eStr !== lastElapsedStr) { lastElapsedStr = eStr; elElapsed.textContent = eStr; }
+    updateMiniLyric(seekPreviewMs, true);
   };
   elProgress.addEventListener('pointerdown', (e) => {
-    seekAt(e);
-    const move = (ev) => seekAt(ev);
-    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    if (!state.durationMs) return;
+    isSeeking = true;
+    previewSeekAt(e);
+    const move = (ev) => previewSeekAt(ev);
+    const commit = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', commit);
+      window.removeEventListener('pointercancel', commit);
+      isSeeking = false;
+      state.positionMs = seekPreviewMs;
+      state.updatedAtMs = Date.now();
+      clockAnchorPosMs = seekPreviewMs;
+      clockAnchorPerfMs = performance.now();
+      seekSettleUntil = performance.now() + 800;
+      post({ type: 'seek', positionMs: seekPreviewMs });
+      updateMiniLyric(seekPreviewMs, true);
+      if (!pointerInsideCard) scheduleHoverClose();
+    };
     window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
+    window.addEventListener('pointerup', commit);
+    window.addEventListener('pointercancel', commit);
   });
 
   function applyTick(t) {
@@ -452,13 +619,22 @@
     if (!isDraggingMiniVol && state.volumeAvailable) {
       syncMiniVolUi(state.volume, state.muted);
     }
+    if (!isSeeking) updateMiniLyric(getPosMs(), false);
   }
 
   function applyState(next) {
     if (!next) return;
-    const trackChanged = next.trackKey && next.trackKey !== state.trackKey;
+    const trackChanged = !!(next.trackKey && next.trackKey !== state.trackKey);
+    const lyricsJustArrived = state.lyricsStatus !== 'synced' && next.lyricsStatus === 'synced';
     state = { ...state, ...next };
-    syncMiniClock(state.positionMs, state.updatedAtMs, state.isPlaying, trackChanged);
+    if (trackChanged) {
+      seekSettleUntil = 0;
+      isSeeking = false;
+      lastLyricIdx = -2;
+      lastSubText = '';
+      liveOverridePalette = null;
+    }
+    syncMiniClock(state.positionMs, state.updatedAtMs, state.isPlaying, trackChanged || lyricsJustArrived);
     document.body.classList.toggle('is-playing', !!state.isPlaying);
 
     const artSrc = state.artworkUrl || FALLBACK_ART;
@@ -478,12 +654,12 @@
     }
 
     elLiveBadge.classList.toggle('is-idle', !state.connected || !state.isPlaying);
-    if (trackChanged) liveOverridePalette = null;
     applyAdaptiveMiniPalette();
 
     if (!isDraggingMiniVol && state.volumeAvailable) {
       syncMiniVolUi(state.volume, state.muted);
     }
+    updateMiniLyric(getPosMs(), trackChanged || lyricsJustArrived);
   }
 
   function applySettings(next) {

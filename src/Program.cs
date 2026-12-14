@@ -1168,18 +1168,39 @@ namespace AuraPlay
                         break;
 
                     case "next":
-                        Task.Run(() => { _spotify.NextTrack(filter); Thread.Sleep(180); RunOnUi(PollSpotifyAsync); });
+                        Task.Run(() =>
+                        {
+                            _spotify.NextTrack(filter);
+                            Thread.Sleep(200);
+                            RunOnUi(PollSpotifyAsync);
+                            Thread.Sleep(420);
+                            RunOnUi(PollSpotifyAsync);
+                        });
                         break;
 
                     case "prev":
-                        Task.Run(() => { _spotify.PreviousTrack(filter); Thread.Sleep(180); RunOnUi(PollSpotifyAsync); });
+                        Task.Run(() =>
+                        {
+                            _spotify.PreviousTrack(filter);
+                            Thread.Sleep(200);
+                            RunOnUi(PollSpotifyAsync);
+                            Thread.Sleep(420);
+                            RunOnUi(PollSpotifyAsync);
+                        });
                         break;
 
                     case "seek":
                         if (msg.ContainsKey("positionMs"))
                         {
                             long pos = Convert.ToInt64(msg["positionMs"]);
-                            Task.Run(() => { _spotify.SeekMs(filter, pos); Thread.Sleep(100); RunOnUi(PollSpotifyAsync); });
+                            Task.Run(() =>
+                            {
+                                _spotify.SeekMs(filter, pos);
+                                Thread.Sleep(240);
+                                RunOnUi(PollSpotifyAsync);
+                                Thread.Sleep(380);
+                                RunOnUi(PollSpotifyAsync);
+                            });
                         }
                         break;
 
